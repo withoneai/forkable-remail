@@ -1,0 +1,20 @@
+# Replit config for the Rill mirror.
+# Import: https://replit.com/github.com/withoneai/forkable-rill
+# The run button installs with pnpm and starts `pnpm dev`: the API on
+# 127.0.0.1:51789 (internal only) and the Vite UI on 0.0.0.0:5180, mapped
+# to 80, on the Acme sample inbox. No keys needed.
+# Database: embedded Postgres by default (a native Linux binary in
+# node_modules, data in ~/.rill/db). If it will not start here, add
+# Replit's PostgreSQL database; it sets DATABASE_URL, which Rill uses
+# instead.
+# Sign in with One needs a Connect app whose redirect URI matches this
+# Repl's URL, which Rill does not support yet (it pins
+# http://localhost:51789/api/one/callback), so on Replit it runs on the
+# sample only. Publishing needs the server on 0.0.0.0 and one port, also
+# not supported yet.
+modules = ["nodejs-20"]
+run = "export __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=.replit.dev && npx --yes pnpm@10.4.0 install && npx --yes pnpm@10.4.0 dev"
+
+[[ports]]
+localPort = 5180
+externalPort = 80
