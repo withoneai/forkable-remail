@@ -12,7 +12,7 @@ in `local/profile.md` with who it is for and where, and starts a fresh git
 history:
 
 ```
-npm create forkable@latest my-rill -- --template rill
+npm create forkable@latest rill
 ```
 
 Starting from this repo instead (Use this template, or a builder import):
