@@ -1,4 +1,4 @@
-import type { ApiEvent } from "@rill/core/api-types";
+import type { ApiEvent } from "@remail/core/api-types";
 
 /** YYYY-MM-DD for an ISO instant in `tz`. */
 export function dayKey(iso: string, tz: string): string {
@@ -17,13 +17,23 @@ export function fmtTime(iso: string, tz: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date(iso));
 }
 
-/** "9:30" / "2" for a grid block: the column already says morning or afternoon. */
-export function fmtTimeCompact(iso: string, tz: string): string {
-  return fmtTime(iso, tz).replace(/:00(?=\s)/, "").replace(/\s?[AP]M$/, "");
+/** "4 PM" / "9:30 AM": the one short time, for grid blocks, month cells and picked slots. A bare "4" reads as a count. */
+export function fmtTimeShort(iso: string, tz: string): string {
+  return fmtTime(iso, tz).replace(":00", "");
 }
 
+/** "4:00 to 4:45 PM", or "11:30 AM to 12:15 PM" when the two halves of the day differ. */
 export function fmtRange(startIso: string, endIso: string, tz: string): string {
-  return `${fmtTime(startIso, tz)} – ${fmtTime(endIso, tz)}`;
+  const s = fmtTime(startIso, tz);
+  const e = fmtTime(endIso, tz);
+  const same = s.slice(-2) === e.slice(-2);
+  return `${same ? s.replace(/\s?[AP]M$/, "") : s} to ${e}`;
+}
+
+/** "45m", "1h", "1h 30m". */
+export function fmtDuration(startIso: string, endIso: string): string {
+  const m = Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 60_000);
+  return m < 60 ? `${m}m` : m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`;
 }
 
 export function fmtDay(iso: string, tz: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }): string {
@@ -123,11 +133,6 @@ export function monthGridDays(month: Date): Date[] {
 /** "YYYY-MM-DD" of a UTC-midnight day key. */
 export function utcKey(d: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
-}
-
-/** "9a" / "2:30p" for month cells, where no column says morning or afternoon. */
-export function fmtTimeTiny(iso: string, tz: string): string {
-  return fmtTime(iso, tz).replace(/:00(?=\s)/, "").replace(/\s?([AP])M$/, (_, x: string) => x.toLowerCase());
 }
 
 /** The instant of a wall-clock time in `tz` (DST-correct: the offset is read at that moment). */

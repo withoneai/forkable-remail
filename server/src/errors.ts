@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { BlockedByGrant, NotConnected } from "@rill/core";
+import { BlockedByGrant, NotConnected } from "@remail/core";
 import { OneConnectError } from "@withone/connect/server";
 
 /** A route error with the status and code the UI reads. */
@@ -28,7 +28,7 @@ export function errorToResponse(c: Context, err: unknown): Response {
   }
   if (err instanceof OneConnectError) {
     if (err.code === "reconnect_required") {
-      return c.json({ error: { code: "reconnect_required", message: "Your One grant is gone. Connect again to keep going." } }, 409);
+      return c.json({ error: { code: "reconnect_required", message: "Remail lost its access in One. Connect again to keep going." } }, 409);
     }
     if (err.code === "not_connected") {
       return c.json({ error: { code: "not_connected", message: "Connect your mail through One first." } }, 403);
@@ -39,6 +39,6 @@ export function errorToResponse(c: Context, err: unknown): Response {
     return c.json({ error: { code: "bad_request", message: "The request body is not valid JSON." } }, 400);
   }
   const message = err instanceof Error ? err.message : String(err);
-  console.error("[rill] unhandled error:", message);
+  console.error("[remail] unhandled error:", message);
   return c.json({ error: { code: "internal", message: "Something went wrong on the server." } }, 500);
 }

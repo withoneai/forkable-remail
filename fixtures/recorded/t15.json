@@ -1,8 +1,9 @@
 {
   "writerModel": "claude-sonnet-5-5",
   "summary": {
-    "summary": "Ben Adler, Acme's CPA, says the Q3 payroll tax filing ($48,212) and Delaware franchise estimate ($4,000) are ready in your e-sign queue under Acme Inc Q3. Filing is due October 31, so he needs your signature by the 28th.",
-    "ask": "Sign the Q3 e-sign by October 28; tell him any out-of-state hire's state."
+    "summary": "Ben Adler, Acme's CPA, says the Q3 payroll tax filing ($48,212) and Delaware franchise estimate ($4,000) are ready in your e-sign queue under Acme Inc Q3. Filing is due {{date:wd1+8:MD}}, so he needs your signature by the {{date:wd1+8-3:Do}}.",
+    "ask": "Sign the Q3 e-sign by {{date:wd1+8-3:MD}}; tell him any out-of-state hire's state.",
+    "gist": "Ben says the Q3 filings are waiting for your signature."
   },
   "jev": {
     "answers": {
@@ -90,5 +91,5 @@
     }
   },
   "judgedModel": "jev-latest",
-  "draft": "Thanks for getting this over to me, Ben. I'll sign it well ahead of the 28th.\n\nOn the new hires, I don't have the final details in front of me yet. I'll confirm where each of them will be working and get that to you before the first payroll so you have time to register for withholding if it's needed.\n\nBest,\nDana"
+  "draft": "Thanks for getting this over to me, Ben. I'll sign it well ahead of the {{date:wd1+8-3:Do}}.\n\nOn the new hires, I don't have the final details in front of me yet. I'll confirm where each of them will be working and get that to you before the first payroll so you have time to register for withholding if it's needed.\n\nBest,\nDana"
 }

@@ -1,7 +1,7 @@
 import { meetingUrlIn } from "../../conferencing.js";
 import type { Attendee, CalendarEvent, CalendarRecord, EventStatus, FreeBusySlot, RsvpResponse } from "../../types.js";
 
-// Pure functions: Google Calendar's wire shapes -> Rill's CalendarEvent /
+// Pure functions: Google Calendar's wire shapes -> Remail's CalendarEvent /
 // CalendarRecord / Attendee. No network, no db, no One.
 
 export interface GCalListEntry {

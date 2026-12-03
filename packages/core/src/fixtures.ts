@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import path from "node:path";
 import type { OnboardingSuggestions } from "./api-types.js";
 import type { FixtureCalendar, FixtureInbox, FixtureThread, FixturesLayer, FixtureWhen, Recording } from "./contract.js";
+import { numberAttachments } from "./attachments.js";
 import { hiddenText, stripQuoted } from "./sanitize.js";
 import { tzOffsetMinutes } from "./tz.js";
 import type { Attendee, CalendarEvent, CalendarRecord, Mail, ThreadRecord } from "./types.js";
 
 // The Acme sample inbox and the recordings replayed over it. A sample run
 // executes every branch of the real code; only the platforms' answers come
-// from disk. `rill record` refreshes the recordings with a live Jev and a
+// from disk. `remail record` refreshes the recordings with a live Jev and a
 // real writer.
 
 export const inboxPath = (root: string) => path.join(root, "fixtures", "inbox.json");
@@ -20,6 +21,161 @@ const recordingFile = (root: string, threadId: string) => path.join(recordedDir(
 export const LIST_UNSUBSCRIBE_LABEL = "LIST_UNSUBSCRIBE";
 /** Set by a mail mapper when the provider itself says a message is a meeting request or reply (Outlook's eventMessage). */
 export const CALENDAR_INVITE_LABEL = "CALENDAR_INVITE";
+
+export const sentPath = (root: string) => path.join(root, "fixtures", "sent.json");
+export const attachmentsDir = (root: string) => path.join(root, "fixtures", "attachments");
+
+/** The bytes of a sample attachment. `file` is a bare file name; anything that tries to leave fixtures/attachments/ is refused. */
+export function sampleAttachmentBytes(root: string, file: string): Uint8Array {
+  const dir = attachmentsDir(root);
+  const full = path.resolve(dir, path.basename(file));
+  if (path.dirname(full) !== path.resolve(dir) || !existsSync(full)) throw new Error(`no sample attachment named ${path.basename(file)}`);
+  return new Uint8Array(readFileSync(full));
+}
+
+/** The sample lives on Pacific time, like its calendar. Dates written into sample mail are days on that clock. */
+const SAMPLE_TZ = "America/Los_Angeles";
+
+/**
+ * Sample dates move with the calendar. Mail that names a date would read as
+ * old the week after it was written, so sample text (subjects, bodies, HTML,
+ * recorded summaries and drafts) never types one. It writes a marker, and the
+ * marker is filled when the sample loads, from the same "now" that turns
+ * `minutesAgo` into a timestamp:
+ *
+ *   {{eventDay:<event id>}}        the day a sample calendar event falls on
+ *                                  ("Thursday November 19, 2026"), so an
+ *                                  invitation, its summary and the invite
+ *                                  card agree
+ *   {{date:<anchor>:<format>}}     one day
+ *   {{dates:<anchor>:<n>:<format>}} that day to the day n days later
+ *                                  ("Nov 13 to 14", "Nov 30 to Dec 1")
+ *
+ * Anchor: `today`, `monthStart`, `monthEnd` or `wd0`..`wd6` (Sunday is 0),
+ * then up to two signed numbers. `today+10` is ten days from now.
+ * `monthStart-1` is the first of last month and `monthEnd+2` the last day of
+ * the month after next (the first number counts months, the second days).
+ * `wd5+7` is the first Friday at least seven days out, and `wd5+7-1` the
+ * Thursday before it.
+ *
+ * Format: `MD` November 7, `Md` Nov 7, `WMD` Friday November 7, `M`
+ * November, `D` 7, `Do` 7th, `W` Friday, `Ws` Fri, `Y` 2026, `YM` 2026-11.
+ * An unknown marker is left as written.
+ */
+export function fillSampleDates(root: string, text: string, now = new Date()): string {
+  if (!text.includes("{{")) return text;
+  let out = text;
+  if (out.includes("{{eventDay:")) {
+    const events = fixtures.loadCalendar(root).events;
+    out = out.replace(/\{\{eventDay:([\w-]+)\}\}/g, (all, id: string) => {
+      const e = events.find((x) => x.id === id);
+      if (!e) return all;
+      const at = resolveFixtureWhen(e.when, e.timeZone, now);
+      const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-US", { timeZone: e.timeZone, ...o }).format(at);
+      return `${part({ weekday: "long" })} ${part({ month: "long" })} ${part({ day: "numeric" })}, ${part({ year: "numeric" })}`;
+    });
+  }
+  return fillRelativeDates(out, now);
+}
+
+/** The older name, from when only event days were filled. */
+export const fillEventDays = fillSampleDates;
+
+/** The day a sample mailbox fills its dates from: the day it was opened. Its mail was stored then, and everything read later has to agree with it. */
+export const sampleDatesAt = (mailbox: { createdAt?: Date | string | null }): Date => (mailbox.createdAt ? new Date(mailbox.createdAt) : new Date());
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][n % 10] ?? "th")}`;
+
+/** The day an anchor names, as a UTC-noon date that stands for a calendar day in the sample's zone. Null when the anchor is not one. */
+function anchorDay(anchor: string, now: Date): Date | null {
+  const m = /^(today|monthStart|monthEnd|wd[0-6])([+-]\d+)?([+-]\d+)?$/.exec(anchor);
+  if (!m) return null;
+  const a = Number(m[2] ?? 0);
+  const b = Number(m[3] ?? 0);
+  const d = new Date(`${localDateKey(now, SAMPLE_TZ)}T12:00:00Z`);
+  const kind = m[1]!;
+  if (kind === "today") d.setUTCDate(d.getUTCDate() + a + b);
+  else if (kind === "monthStart") {
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + a);
+    d.setUTCDate(1 + b);
+  } else if (kind === "monthEnd") {
+    d.setUTCDate(1);
+    d.setUTCMonth(d.getUTCMonth() + a + 1);
+    d.setUTCDate(0 + b);
+  } else {
+    d.setUTCDate(d.getUTCDate() + a);
+    d.setUTCDate(d.getUTCDate() + ((Number(kind.slice(2)) - d.getUTCDay() + 7) % 7) + b);
+  }
+  return d;
+}
+
+function formatDay(d: Date, format: string): string | null {
+  const month = MONTHS[d.getUTCMonth()]!;
+  const weekday = WEEKDAYS[d.getUTCDay()]!;
+  const day = d.getUTCDate();
+  switch (format) {
+    case "MD": return `${month} ${day}`;
+    case "Md": return `${month.slice(0, 3)} ${day}`;
+    case "WMD": return `${weekday} ${month} ${day}`;
+    case "M": return month;
+    case "D": return String(day);
+    case "Do": return ordinal(day);
+    case "W": return weekday;
+    case "Ws": return weekday.slice(0, 3);
+    case "Y": return String(d.getUTCFullYear());
+    case "YM": return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    default: return null;
+  }
+}
+
+function fillRelativeDates(text: string, now: Date): string {
+  if (!text.includes("{{date")) return text;
+  return text
+    .replace(/\{\{date:([\w+-]+):(\w+)\}\}/g, (all, anchor: string, format: string) => {
+      const d = anchorDay(anchor, now);
+      return (d && formatDay(d, format)) ?? all;
+    })
+    .replace(/\{\{dates:([\w+-]+):(\d+):(\w+)\}\}/g, (all, anchor: string, span: string, format: string) => {
+      const from = anchorDay(anchor, now);
+      if (!from || (format !== "MD" && format !== "Md")) return all;
+      const to = new Date(from.getTime() + Number(span) * 864e5);
+      const end = to.getUTCMonth() === from.getUTCMonth() ? String(to.getUTCDate()) : formatDay(to, format)!;
+      return `${formatDay(from, format)} to ${end}`;
+    });
+}
+
+let fixtureRoot: string | null = null;
+function sampleAttachmentSize(file: string): number {
+  if (!fixtureRoot) return 0;
+  try {
+    return statSync(path.join(attachmentsDir(fixtureRoot), path.basename(file))).size;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Dana's own sent messages for the sample mailbox: the ones in the inbox
+ * threads plus fixtures/sent.json, newest first. Only the voice learner reads
+ * them; they are not threads and never show in the inbox.
+ */
+export function sampleSentMessages(root: string, now = new Date()): Mail[] {
+  const inbox = fixtures.loadInbox(root);
+  const me = inbox.address.toLowerCase();
+  const out: Mail[] = fixtures.threadRecords(inbox, now).flatMap((t) => t.messages.filter((m) => m.isFromMe));
+  const file = sentPath(root);
+  if (existsSync(file)) {
+    const extra = JSON.parse(readFileSync(file, "utf8")) as { messages?: { id: string; to: string[]; subject: string; daysAgo: number; body: string }[] };
+    for (const m of extra.messages ?? []) {
+      const body = stripQuoted(m.body);
+      out.push({ id: m.id, threadId: m.id, from: { name: inbox.me.split(",")[0] ?? "", email: me }, to: m.to.map((x) => x.toLowerCase()), cc: [], date: new Date(now.getTime() - m.daysAgo * 864e5).toISOString(), subject: m.subject, body, hiddenText: "", snippet: body.replace(/\s+/g, " ").slice(0, 140), labelIds: ["SENT"], isFromMe: true });
+    }
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date));
+}
 
 const FIXTURE_ID = /^t\d+$/;
 export const isFixtureThreadId = (id: string) => FIXTURE_ID.test(id);
@@ -34,6 +190,7 @@ export const fixtures: FixturesLayer = {
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(PLACEHOLDER, null, 2) + "\n");
     }
+    fixtureRoot = root;
     const stat = mtimeOf(file);
     if (cache && cache.file === file && cache.mtime === stat) return cache.inbox;
     const inbox = JSON.parse(readFileSync(file, "utf8")) as FixtureInbox;
@@ -42,10 +199,10 @@ export const fixtures: FixturesLayer = {
     return inbox;
   },
 
-  threadRecords(inbox, now = new Date()) {
+  threadRecords(inbox, now = new Date(), datesAt = now) {
     const me = inbox.address.toLowerCase();
     return inbox.threads
-      .map((t) => threadRecord(t, me, now))
+      .map((t) => threadRecord(t, me, now, datesAt))
       .sort((a, b) => b.lastMessageAt.localeCompare(a.lastMessageAt));
   },
 
@@ -189,7 +346,10 @@ function validate(inbox: FixtureInbox, file: string): void {
   inbox.vips ??= [];
 }
 
-function threadRecord(t: FixtureThread, me: string, now: Date): ThreadRecord {
+function threadRecord(t: FixtureThread, me: string, now: Date, datesAt: Date): ThreadRecord {
+  // Dates named in the sample's text are filled from `datesAt`, the day the sample was opened, so a subject read again later still agrees with the body stored then.
+  const fill = (text: string) => (fixtureRoot ? fillSampleDates(fixtureRoot, text, datesAt) : fillRelativeDates(text, datesAt));
+  const subject = fill(t.subject);
   const messages: Mail[] = t.messages
     .map((m) => {
       const fromEmail = m.from.email.toLowerCase();
@@ -197,9 +357,10 @@ function threadRecord(t: FixtureThread, me: string, now: Date): ThreadRecord {
       const labelIds = [...(m.labelIds ?? [])];
       if (isFromMe && !labelIds.includes("SENT")) labelIds.push("SENT");
       if (!isFromMe && !labelIds.includes("INBOX")) labelIds.push("INBOX");
-      if (m.listUnsubscribe && !labelIds.includes(LIST_UNSUBSCRIBE_LABEL)) labelIds.push(LIST_UNSUBSCRIBE_LABEL);
+      if ((m.listUnsubscribe || m.listUnsubscribeHeader) && !labelIds.includes(LIST_UNSUBSCRIBE_LABEL)) labelIds.push(LIST_UNSUBSCRIBE_LABEL);
       if (!isFromMe && t.category) labelIds.push(`CATEGORY_${t.category.toUpperCase()}`);
-      const body = stripQuoted(m.body);
+      const body = stripQuoted(fill(m.body));
+      const html = m.html === undefined ? undefined : fill(m.html);
       const mail: Mail = {
         id: m.id,
         threadId: t.id,
@@ -207,13 +368,15 @@ function threadRecord(t: FixtureThread, me: string, now: Date): ThreadRecord {
         to: m.to.map((x) => x.toLowerCase()),
         cc: (m.cc ?? []).map((x) => x.toLowerCase()),
         date: new Date(now.getTime() - m.minutesAgo * 60_000).toISOString(),
-        subject: t.subject,
+        subject,
         body,
-        rawBody: m.html ?? m.body,
-        hiddenText: m.html ? hiddenText(m.html, m.body) : "",
+        rawBody: html ?? fill(m.body),
+        hiddenText: html ? hiddenText(html, fill(m.body)) : "",
         snippet: body.replace(/\s+/g, " ").slice(0, 140),
         labelIds,
         isFromMe,
+        ...(m.listUnsubscribeHeader ? { listUnsubscribe: m.listUnsubscribeHeader, ...(m.listUnsubscribePost ? { listUnsubscribePost: m.listUnsubscribePost } : {}) } : {}),
+        ...(m.attachments?.length ? { attachments: numberAttachments(m.attachments.map((a) => ({ filename: a.filename, mimeType: a.mimeType, size: a.size ?? sampleAttachmentSize(a.file), providerId: a.file }))) } : {}),
       };
       return mail;
     })
@@ -231,7 +394,7 @@ function threadRecord(t: FixtureThread, me: string, now: Date): ThreadRecord {
   }
   return {
     id: t.id,
-    subject: t.subject,
+    subject,
     snippet: last.snippet,
     lastMessageAt: last.date,
     messageCount: messages.length,

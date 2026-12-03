@@ -1,10 +1,11 @@
 {
   "writerModel": "claude-sonnet-5-5",
   "summary": {
-    "summary": "Victor Lang, a board member, wants the board deck by Tuesday evening before Thursday's sync. He asks for burn against the July plan, the Northwind seed status, and a slide on the two engineering hires. If Northwind terms land, he wants them added for approval.",
-    "ask": "Send board deck by Tuesday evening, with burn, Northwind status, hires."
+    "summary": "Victor Lang, a board member, wants the board deck by Tuesday evening before Thursday's sync. He asks for burn against the {{date:monthStart-4:M}} plan, the Northwind seed status, and a slide on the two engineering hires. If Northwind terms land, he wants them added for approval.",
+    "ask": "Send board deck by Tuesday evening, with burn, Northwind status, hires.",
+    "gist": "Victor wants the board deck before Thursday's sync."
   },
-  "draft": "Victor,\n\nHappy to get you the deck with a full day to digest it, so I'll plan around Tuesday evening. I'll aim to cover the burn against the July plan, the Northwind status, and a slide on the engineering hires.\n\nIf the Northwind terms are in hand before Thursday, I'll make sure the deck reflects them so the meeting can focus on a decision.\n\nTalk soon,\nDana",
+  "draft": "Victor,\n\nHappy to get you the deck with a full day to digest it, so I'll plan around Tuesday evening. I'll aim to cover the burn against the {{date:monthStart-4:M}} plan, the Northwind status, and a slide on the engineering hires.\n\nIf the Northwind terms are in hand before Thursday, I'll make sure the deck reflects them so the meeting can focus on a decision.\n\nTalk soon,\nDana",
   "jev": {
     "answers": {
       "ball": {

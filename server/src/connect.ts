@@ -4,15 +4,15 @@ import { RESPONSE_ALREADY_SENT } from "@hono/node-server/utils/response";
 import { createOneConnect, parseUserReference, type OneConnectClient, type OneConnectKeyClient } from "@withone/connect/server";
 import { createOneConnectHandlers } from "@withone/connect/node";
 import { and, eq, ne } from "drizzle-orm";
-import { MAIL_PROVIDERS, calendar, getMailProvider, newId, one, schema, type CalendarProviderKey, type Db, type MailProviderKey } from "@rill/core";
+import { MAIL_PROVIDERS, calendar, getMailProvider, newId, one, schema, type CalendarProviderKey, type Db, type MailProviderKey } from "@remail/core";
 import { connectConfigured, type ServerEnv } from "./config.js";
 import { buildCtx } from "./ctx.js";
 import type { AppEnv, Deps } from "./deps.js";
 import { ensureUserForSid } from "./session.js";
 
-// Sign in with One. Connect is the only login: the rill_sid cookie is the
+// Sign in with One. Connect is the only login: the remail_sid cookie is the
 // correlation id identifyUser hands the package, and the callback is the one
-// place Rill learns who someone is (GET /v1/users/whoami on the grant). The
+// place Remail learns who someone is (GET /v1/users/whoami on the grant). The
 // same person on a second device gets a new sid but the same cu_… back, so
 // the callback merges accounts by cu_…, One user id or One email before
 // anything else happens.
@@ -153,7 +153,7 @@ export function pairCalendars(
 export async function onConnected(deps: Deps, userId: string): Promise<void> {
   const { db, oneConnect, scheduler } = deps;
   if (!oneConnect) return;
-  const log = (line: string) => console.log(`[rill] connect: ${line}`);
+  const log = (line: string) => console.log(`[remail] connect: ${line}`);
   one.forgetGrant(userId);
 
   // 1. Who just connected, and what the grant reaches.
@@ -219,7 +219,7 @@ export async function onConnected(deps: Deps, userId: string): Promise<void> {
     .from(schema.mailboxes)
     .where(and(eq(schema.mailboxes.userId, targetId), eq(schema.mailboxes.mode, "connect")))
     .orderBy(schema.mailboxes.createdAt);
-  // A new account starts from the settings of the user's first live mailbox (time zone, name, writing), so it skips the wizard; goals and VIPs stay per account.
+  // A new account starts from the settings of the user's first live mailbox (time zone, name, writing); goals and VIPs stay per account, so it gets its own setup screen.
   const [template] = live.length > 0
     ? await db.select().from(schema.settings).where(eq(schema.settings.mailboxId, live[0]!.id)).limit(1)
     : [];
@@ -247,7 +247,8 @@ export async function onConnected(deps: Deps, userId: string): Promise<void> {
     await db.insert(schema.mailboxes).values({ id: mailboxId, userId: targetId, source: "live", mode: "connect", connectionKey: conn.key, mailProvider, address: guess, label: guess ?? connName ?? `Your ${mailLabel}` });
     if (template) {
       const { mailboxId: _from, updatedAt: _updated, ...rest } = template;
-      await db.insert(schema.settings).values({ ...rest, mailboxId }).onConflictDoNothing();
+      // Goals and VIPs are per account, so the new account runs its own setup screen (docs/ONBOARDING.md).
+      await db.insert(schema.settings).values({ ...rest, mailboxId, onboarded: false }).onConflictDoNothing();
     } else {
       await db.insert(schema.settings).values({ mailboxId, me: name ?? null }).onConflictDoNothing();
     }
@@ -332,12 +333,12 @@ export function mountConnectRoutes(app: Hono<AppEnv>, deps: Deps): void {
           try {
             await onConnected(deps, userId);
           } catch (err) {
-            console.error(`[rill] connect: post-callback step failed: ${err instanceof Error ? err.message : String(err)}`);
+            console.error(`[remail] connect: post-callback step failed: ${err instanceof Error ? err.message : String(err)}`);
           }
           return;
         }
         // For our logs only. Never shown to the user.
-        console.log(`[rill] connect: flow ended ${result.outcome}${result.message ? `: ${result.message}` : ""}`);
+        console.log(`[remail] connect: flow ended ${result.outcome}${result.message ? `: ${result.message}` : ""}`);
       },
     });
     handlersFor.set(oneConnect, h);

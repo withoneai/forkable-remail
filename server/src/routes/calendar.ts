@@ -4,7 +4,7 @@ import { and, desc, eq } from "drizzle-orm";
 import {
   AlreadyCancelled, EditNotAllowed, calendar, conferencing, contacts, getCalendarProvider, newId, schema, toApiCalendar, toApiEvent, writer,
   type CalendarPatchInput, type ConferencingResponse, type EventPatchInput, type ContactsResponse, type CreateEventInput, type CreateEventResponse, type FreeBusyRequest, type OfferTimesInput, type OfferTimesResponse, type ProposeTimeInput, type ProposeTimeResponse, type RsvpAction,
-} from "@rill/core";
+} from "@remail/core";
 import type { AppEnv } from "../deps.js";
 import { badRequest, conflict, forbidden, notFound } from "../errors.js";
 import { detectedEngines } from "./engines.js";
@@ -46,6 +46,18 @@ calendarRoutes.get("/mailboxes/:id/events/:eventId", async (c) => {
   return c.json(res);
 });
 
+/**
+ * Prep notes already written, per event. The notes for a meeting do not change between two looks at its card, so
+ * the writer is asked once and the answer is kept while what went into it stays the same (the title, the time,
+ * the guests, their latest threads, the goal, the writing model). Without this every open of the calendar wrote
+ * the same notes again and put another "Prep for …" line in Activity. Kept in memory: a restart writes them once more.
+ */
+const PREP_KEEP_MS = 12 * 60 * 60_000;
+const PREP_KEEP_MAX = 500;
+const prepKept = new Map<string, { at: number; made: string; prep: Awaited<ReturnType<typeof writer.prep>> }>();
+/** The stand-in the writer layer returns when the model gave nothing usable. Not worth keeping: the next look may do better. */
+const isPrepStandIn = (text: string) => /^\d+ attendees?(\. Moves ".*"\.|\.)$/.test(text);
+
 /** Meeting prep is a writer call (seconds), so it is its own request: the event card never waits on it. */
 calendarRoutes.get("/mailboxes/:id/events/:eventId/prep", async (c) => {
   const { ctx, mailbox, db } = await loadMailboxCtx(c);
@@ -71,7 +83,16 @@ calendarRoutes.get("/mailboxes/:id/events/:eventId/prep", async (c) => {
   const related = res.event.relatedThreads[0];
   const state = related ? (await db.select({ goalId: schema.threadState.goalId }).from(schema.threadState).where(eq(schema.threadState.threadId, `${mailbox.id}:${related.threadId}`)).limit(1))[0] : undefined;
   const goalRow = state?.goalId ? (await db.select().from(schema.goals).where(eq(schema.goals.id, state.goalId)).limit(1))[0] : null;
-  const prep = await writer.prep(ctx, w, { title: res.event.title, start: res.event.start, attendees, goal: goalRow ? { id: goalRow.id, title: goalRow.title } : null });
+  const input = { title: res.event.title, start: res.event.start, attendees, goal: goalRow ? { id: goalRow.id, title: goalRow.title } : null };
+  const key = `${mailbox.id}:${res.event.id}`;
+  const made = JSON.stringify([w.provider, w.model, input]);
+  const kept = prepKept.get(key);
+  if (kept && kept.made === made && Date.now() - kept.at < PREP_KEEP_MS) return c.json(kept.prep);
+  const prep = await writer.prep(ctx, w, input);
+  if (!isPrepStandIn(prep.text)) {
+    if (prepKept.size >= PREP_KEEP_MAX) prepKept.delete(prepKept.keys().next().value!);
+    prepKept.set(key, { at: Date.now(), made, prep });
+  }
   return c.json(prep);
 });
 

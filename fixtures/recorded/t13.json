@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Maya Chen offers to introduce Dana to Tom Reyes at Stark Logistics' corporate venture arm, which writes $250k to $500k seed checks into B2B companies whose ops teams could be customers. She also suggests dinner soon.",
-    "ask": "Reply yes so Maya sends a double opt-in intro email"
+    "ask": "Reply yes so Maya sends a double opt-in intro email",
+    "gist": "Maya offers to introduce you to a corporate venture partner."
   },
   "draft": "Maya, it's so good to hear from you, and yes, please make the intro. A corporate venture arm whose ops teams could be real customers is exactly the kind of fit we're hoping for, so I'm grateful you thought of us.\n\nThe round is moving well and we're talking with a handful of investors. Happy to share a short deck or a one-pager with you beforehand if that would help you frame things for Tom.\n\nAnd yes to dinner, it has been far too long. Let's find a evening once things calm down a bit, or sooner if you're free.\n\nTalk soon,\nDana",
   "jev": {
@@ -90,5 +91,17 @@
       "output_tokens": 272
     }
   },
-  "judgedModel": "jev-latest"
+  "judgedModel": "jev-latest",
+  "drafts2": {
+    "answers": [
+      {
+        "label": "Yes, please make the intro",
+        "body": "Maya,\n\nYes, please make the intro. Double opt-in this week works for me.\n\nIt would help if you could mention that we are early in the round and open to strategic investors who could also become customers.\n\nAnd yes to dinner. Let's find a night in the next couple of weeks.\n\nDana"
+      },
+      {
+        "label": "Not yet, hold off for now",
+        "body": "Maya,\n\nThanks for thinking of us. I would like to hold off on the intro for now, as I am not ready to open up more conversations just yet. I may come back to you in a few weeks.\n\nDinner sounds great though. Let's find a night soon.\n\nDana"
+      }
+    ]
+  }
 }

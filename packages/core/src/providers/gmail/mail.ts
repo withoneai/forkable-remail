@@ -1,9 +1,12 @@
+import { activity } from "../../activity.js";
 import type { VipSuggestion } from "../../api-types.js";
 import type { Ctx, MailProvider } from "../../contract.js";
-import { fixtures } from "../../fixtures.js";
+import { humanSize, safeAttachmentName } from "../../attachments.js";
+import { fixtures, sampleAttachmentBytes, sampleDatesAt, sampleSentMessages } from "../../fixtures.js";
 import { DELETE_ACTION_ID, one } from "../../one.js";
-import type { ThreadRecord } from "../../types.js";
-import { htmlOf, mailFromRaw, threadFromGetThreads, threadFromRaw, type GetThreadsResponse, type RawMessage } from "./mappers.js";
+import type { Mail, ThreadRecord } from "../../types.js";
+import { threadName } from "../naming.js";
+import { htmlOf, mailFromRaw, threadFromGetThreads, threadFromRaw, unsubscribeHeadersOfRaw, type GetThreadsResponse, type RawMessage } from "./mappers.js";
 
 // The Gmail MailProvider: every call goes through one.call, so a sample
 // mailbox replays fixtures, a Connect mailbox runs inside the grant. Action
@@ -20,13 +23,15 @@ export const GMAIL_ACTIONS = {
   deleteMessage: { id: DELETE_ACTION_ID, method: "DELETE", path: "/gmail/v1/users/{{userId}}/messages/{{id}}" },
   getProfile: { id: "conn_mod_def::GJ3oa8bJZNA::ZS9kXmE_Rzi4utfESor_ng", method: "GET", path: "/gmail/v1/users/{{userId}}/profile" },
   history: { id: "conn_mod_def::GJ3obKaXB1U::JWUEs9nESz2__4shMOpyIg", method: "GET", path: "/gmail/v1/users/{{userId}}/history" },
+  // "Get a Gmail Message Attachment", read from the catalog 2026-11-12. Path parameters only; answers { size, attachmentId, data (base64url) }.
+  getAttachment: { id: "conn_mod_def::GJ3ocG2ED_w::LGrrJyM-QFmKBaHwvMWwzQ", method: "GET", path: "/gmail/v1/users/{{userId}}/messages/{{messageId}}/attachments/{{id}}" },
 } as const;
 
-export const LANE_LABEL_PREFIX = "Rill/";
+export const LANE_LABEL_PREFIX = "Remail/";
 
 const meOf = (ctx: Ctx) => (ctx.mailbox.address ?? "").toLowerCase();
 const isSample = (ctx: Ctx) => ctx.mailbox.source === "sample";
-const sampleThreads = (ctx: Ctx) => fixtures.threadRecords(fixtures.loadInbox(ctx.env.ROOT));
+const sampleThreads = (ctx: Ctx) => fixtures.threadRecords(fixtures.loadInbox(ctx.env.ROOT), new Date(), sampleDatesAt(ctx.mailbox));
 
 /** Label name -> id, per mailbox, for the life of the process. */
 const labelCache = new Map<string, Map<string, string>>();
@@ -39,11 +44,24 @@ function labelsFor(mailboxId: string): Map<string, string> {
   return m;
 }
 
+/** The sample inbox answers a search the way Gmail would: every word (or any word inside braces) must be in the thread. An inbox listing returns everything. */
+function sampleSearch(threads: ThreadRecord[], query: string | undefined): ThreadRecord[] {
+  if (!query || /\bin:inbox\b|\bnewer_than:/.test(query)) return threads;
+  const any = /^\{.*\}$/.test(query.trim());
+  const words = query.replace(/[{}]/g, " ").toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return threads;
+  return threads.filter((t) => {
+    const hay = `${t.subject} ${t.messages.map((m) => `${m.from.name} ${m.from.email} ${m.body}`).join(" ")}`.toLowerCase();
+    return any ? words.some((w) => hay.includes(w)) : words.every((w) => hay.includes(w));
+  });
+}
+
 const userId = { userId: "me" };
 
 export const gmailMail: MailProvider = {
   platform: "gmail",
   verified: true,
+  readsInboxLabel: true,
 
   async address(ctx) {
     return one.call<{ emailAddress?: string }, string | null>(ctx, {
@@ -75,8 +93,8 @@ export const gmailMail: MailProvider = {
       method: GMAIL_ACTIONS.getThreads.method,
       path: GMAIL_ACTIONS.getThreads.path,
       body,
-      summary: opts.label ? `Read ${opts.label.toLowerCase()} threads` : `Search inbox: ${opts.query ?? "newest"}`,
-      fixture: () => ({ threads: sampleThreads(ctx).slice(0, max) }),
+      summary: opts.label ? `Read your ${/^[A-Z]+$/.test(opts.label) ? opts.label.toLowerCase() : "labeled"} mail` : activity.search(opts.query),
+      fixture: () => ({ threads: sampleSearch(sampleThreads(ctx), opts.query).slice(0, max) }),
       pick: (d) => ({
         threads: (d?.threads ?? []).map((t) => threadFromGetThreads(t, me)).filter((t): t is ThreadRecord => t !== null),
         nextPageToken: d?.nextPageToken,
@@ -85,6 +103,7 @@ export const gmailMail: MailProvider = {
   },
 
   async threadHtml(ctx, gmailThreadId) {
+    const named = await threadName(ctx, gmailThreadId);
     return one.call<{ messages?: RawMessage[] }, Record<string, string>>(ctx, {
       platform: "gmail",
       action: "get-thread",
@@ -94,7 +113,8 @@ export const gmailMail: MailProvider = {
       path: GMAIL_ACTIONS.getThread.path,
       pathParams: { ...userId, id: gmailThreadId },
       query: { format: "full" },
-      summary: `Read thread ${gmailThreadId} for display`,
+      summary: activity.showThread(named.subject),
+      refs: named.refs,
       fixture: () => {
         const out: Record<string, string> = {};
         const t = sampleThreads(ctx).find((x) => x.id === gmailThreadId);
@@ -114,6 +134,7 @@ export const gmailMail: MailProvider = {
 
   async getThread(ctx, gmailThreadId) {
     const me = meOf(ctx);
+    const named = await threadName(ctx, gmailThreadId);
     return one.call<{ id?: string; messages?: RawMessage[] }, ThreadRecord | null>(ctx, {
       platform: "gmail",
       action: "get-thread",
@@ -123,7 +144,8 @@ export const gmailMail: MailProvider = {
       path: GMAIL_ACTIONS.getThread.path,
       pathParams: { ...userId, id: gmailThreadId },
       query: { format: "full" },
-      summary: `Read thread ${gmailThreadId}`,
+      summary: activity.readThread(named.subject),
+      refs: named.refs,
       fixture: () => sampleThreads(ctx).find((t) => t.id === gmailThreadId) ?? null,
       pick: (d) => threadFromRaw(d, me),
     });
@@ -171,6 +193,7 @@ export const gmailMail: MailProvider = {
   },
 
   async modifyThreadLabels(ctx, gmailThreadId, add, remove) {
+    const named = await threadName(ctx, gmailThreadId);
     await one.call<unknown, void>(ctx, {
       platform: "gmail",
       action: "modify-thread-labels",
@@ -180,10 +203,50 @@ export const gmailMail: MailProvider = {
       path: GMAIL_ACTIONS.modifyThreadLabels.path,
       pathParams: { ...userId, id: gmailThreadId },
       body: { addLabelIds: add, removeLabelIds: remove },
-      summary: `Label thread ${gmailThreadId}`,
+      summary: activity.labelThread(named.subject),
+      refs: named.refs,
       fixture: () => undefined,
       pick: () => undefined,
     });
+  },
+
+  // Done and filing: one call takes the thread out of the inbox, marks it read and adds the Done label.
+  async archiveThread(ctx, gmailThreadId, opts) {
+    const named = await threadName(ctx, gmailThreadId);
+    await one.call<unknown, void>(ctx, {
+      platform: "gmail",
+      action: "modify-thread-labels",
+      level: "write",
+      actionId: GMAIL_ACTIONS.modifyThreadLabels.id,
+      method: GMAIL_ACTIONS.modifyThreadLabels.method,
+      path: GMAIL_ACTIONS.modifyThreadLabels.path,
+      pathParams: { ...userId, id: gmailThreadId },
+      body: { addLabelIds: opts.add ?? [], removeLabelIds: ["INBOX", "UNREAD"] },
+      summary: activity.archiveThread(named.subject, opts.why),
+      refs: named.refs,
+      fixture: () => undefined,
+      pick: () => undefined,
+    });
+    return {};
+  },
+
+  async unarchiveThread(ctx, gmailThreadId, opts) {
+    const named = await threadName(ctx, gmailThreadId);
+    await one.call<unknown, void>(ctx, {
+      platform: "gmail",
+      action: "modify-thread-labels",
+      level: "write",
+      actionId: GMAIL_ACTIONS.modifyThreadLabels.id,
+      method: GMAIL_ACTIONS.modifyThreadLabels.method,
+      path: GMAIL_ACTIONS.modifyThreadLabels.path,
+      pathParams: { ...userId, id: gmailThreadId },
+      body: { addLabelIds: ["INBOX"], removeLabelIds: opts.remove ?? [] },
+      summary: activity.unarchiveThread(named.subject, opts.why),
+      refs: named.refs,
+      fixture: () => undefined,
+      pick: () => undefined,
+    });
+    return {};
   },
 
   async createDraft(ctx, d) {
@@ -196,6 +259,9 @@ export const gmailMail: MailProvider = {
       path: GMAIL_ACTIONS.createDraft.path,
       body: {
         to: d.to.join(", "),
+        // Cc and Bcc only when the person added them; the action takes both on send and on a saved draft.
+        ...(d.cc?.length ? { cc: d.cc } : {}),
+        ...(d.bcc?.length ? { bcc: d.bcc } : {}),
         subject: d.subject,
         body: d.body,
         ...(d.threadId ? { threadId: d.threadId } : {}),
@@ -217,12 +283,16 @@ export const gmailMail: MailProvider = {
       path: GMAIL_ACTIONS.sendEmail.path,
       body: {
         to: d.to.join(", "),
+        // Cc and Bcc only when the person added them; the action takes both on send and on a saved draft.
+        ...(d.cc?.length ? { cc: d.cc } : {}),
+        ...(d.bcc?.length ? { bcc: d.bcc } : {}),
         subject: d.subject,
-        body: d.body,
+        // The action documents `isHtml` (default false: the text is sent as written).
+        ...(d.html ? { body: d.html, isHtml: true } : { body: d.body }),
         ...(d.threadId ? { threadId: d.threadId } : {}),
         ...(d.inReplyTo ? { inReplyTo: d.inReplyTo, references: d.inReplyTo } : {}),
       },
-      summary: `Send reply to ${d.to[0] ?? "recipient"}`,
+      summary: d.summary ?? `Send reply to ${d.to[0] ?? "recipient"}`,
       fixture: () => ({ messageId: `sent-${d.threadId ?? "new"}` }),
       pick: (r) => ({ messageId: r?.id ?? r?.messageId ?? r?.message?.id ?? "sent" }),
     });
@@ -238,9 +308,73 @@ export const gmailMail: MailProvider = {
       path: GMAIL_ACTIONS.deleteMessage.path,
       pathParams: { ...userId, id: gmailMessageId },
       summary: note,
+      refs: { messageId: `${ctx.mailbox.id}:${gmailMessageId}` },
       fixture: () => null,
     });
     return row;
+  },
+
+  // The sync action returns no headers, so the two that matter are read when the user asks, and only those two.
+  async unsubscribeHeaders(ctx, gmailThreadId, gmailMessageId) {
+    const named = await threadName(ctx, gmailThreadId);
+    return one.call<{ messages?: RawMessage[] }, { listUnsubscribe: string; listUnsubscribePost: string | null } | null>(ctx, {
+      platform: "gmail",
+      action: "get-thread",
+      level: "read",
+      actionId: GMAIL_ACTIONS.getThread.id,
+      method: GMAIL_ACTIONS.getThread.method,
+      path: GMAIL_ACTIONS.getThread.path,
+      pathParams: { ...userId, id: gmailThreadId },
+      query: { format: "metadata", metadataHeaders: ["List-Unsubscribe", "List-Unsubscribe-Post"] },
+      summary: activity.unsubscribeHeaders(named.subject),
+      refs: { ...named.refs, messageId: `${ctx.mailbox.id}:${gmailMessageId}` },
+      fixture: () => {
+        const m = sampleThreads(ctx).flatMap((t) => t.messages).find((x) => x.id === gmailMessageId);
+        return m?.listUnsubscribe ? { listUnsubscribe: m.listUnsubscribe, listUnsubscribePost: m.listUnsubscribePost ?? null } : null;
+      },
+      pick: (d) => unsubscribeHeadersOfRaw(d, gmailMessageId),
+    });
+  },
+
+  async getAttachment(ctx, gmailMessageId, attachment) {
+    return one.call<{ data?: string; size?: number }, { data: Uint8Array }>(ctx, {
+      platform: "gmail",
+      action: "get-attachment",
+      level: "read",
+      actionId: GMAIL_ACTIONS.getAttachment.id,
+      method: GMAIL_ACTIONS.getAttachment.method,
+      path: GMAIL_ACTIONS.getAttachment.path,
+      pathParams: { ...userId, messageId: gmailMessageId, id: attachment.providerId },
+      summary: `Download attachment "${safeAttachmentName(attachment.filename)}" (${humanSize(attachment.size)})`,
+      refs: { messageId: `${ctx.mailbox.id}:${gmailMessageId}` },
+      fixture: () => ({ data: sampleAttachmentBytes(ctx.env.ROOT, attachment.providerId) }),
+      pick: (d) => {
+        if (typeof d?.data !== "string") throw new Error("Gmail returned no data for the attachment");
+        return { data: new Uint8Array(Buffer.from(d.data, "base64url")) };
+      },
+    });
+  },
+
+  async sentMessages(ctx, max) {
+    const me = meOf(ctx);
+    const want = Math.max(1, Math.min(100, max));
+    return one.call<GetThreadsResponse, Mail[]>(ctx, {
+      platform: "gmail",
+      action: "get-threads",
+      level: "read",
+      actionId: GMAIL_ACTIONS.getThreads.id,
+      method: GMAIL_ACTIONS.getThreads.method,
+      path: GMAIL_ACTIONS.getThreads.path,
+      body: { label: "SENT", numberOfThreads: want, format: "full", maxBodyLength: 4000 },
+      summary: "Read your recent sent mail to learn how you write",
+      fixture: () => sampleSentMessages(ctx.env.ROOT).slice(0, want),
+      pick: (d) => (d?.threads ?? [])
+        .map((t) => threadFromGetThreads(t, me))
+        .filter((t): t is ThreadRecord => t !== null)
+        .flatMap((t) => t.messages.filter((m) => m.isFromMe))
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .slice(0, want),
+    });
   },
 
   async sentTo(ctx, max) {

@@ -9,7 +9,7 @@ const execFileP = promisify(execFile);
 
 // Finds the coding agents installed on this machine (Claude Code, Codex, the
 // Gemini CLI) and checks they are signed in, so the writer can run on the
-// user's own subscription. Resolution copies what works for Clockwork: PATH
+// user's own subscription. Resolution checks, in order: PATH
 // first, then the well-known install dirs a Dock-launched process cannot see,
 // then the user's interactive shell as a last resort. Never a
 // bypass-permissions flag anywhere; the probes are tool-less one-liners.

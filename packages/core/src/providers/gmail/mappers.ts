@@ -1,9 +1,12 @@
+import { AUTO_REPLY_LABEL, isAutoReply, isAutoReplySubject } from "../../autoreply.js";
 import { LIST_UNSUBSCRIBE_LABEL } from "../../fixtures.js";
+import { PRIORITY_FLAG_LABEL, isPriorityHeader } from "../../pressure.js";
 import { bodyText, cleanSnippet, hiddenText, htmlToText, parseAddressList, parseFrom, stripQuoted } from "../../sanitize.js";
 import { tzOffsetMinutes } from "../../tz.js";
-import type { Mail, ThreadRecord } from "../../types.js";
+import { numberAttachments } from "../../attachments.js";
+import type { Mail, MailAttachment, ThreadRecord } from "../../types.js";
 
-// Pure functions: Gmail's wire shapes -> Rill's ThreadRecord/Mail. No network,
+// Pure functions: Gmail's wire shapes -> Remail's ThreadRecord/Mail. No network,
 // no db, no One. Tested directly against recorded payloads.
 
 export interface GetThreadsMessage {
@@ -23,6 +26,8 @@ export interface GetThreadsMessage {
   snippet?: string;
   messageIdHeader?: string;
   listUnsubscribe?: string | boolean;
+  /** "One entry per attached file - described, downloaded only on request" (the One catalog). `data` is only there when the caller asked for the bytes; Remail never does. */
+  attachments?: { filename?: string; mimeType?: string; size?: number; attachmentId?: string }[];
 }
 export interface GetThreadsThread { id: string; snippet?: string; historyId?: string; messages?: GetThreadsMessage[] }
 export interface GetThreadsResponse { threads?: GetThreadsThread[]; nextPageToken?: string }
@@ -42,8 +47,10 @@ export function mailFromGetThreads(m: GetThreadsMessage, threadId: string, subje
   const labelIds = [...(m.labelIds ?? [])];
   const raw = m.body ?? "";
   const { body, hidden } = bodyText(raw);
-  const isFromMe = (me !== "" && from.email === me) || labelIds.includes("SENT");
+  const isFromMe = gmailFromMe(from.email, labelIds, me);
   if (m.listUnsubscribe && !labelIds.includes(LIST_UNSUBSCRIBE_LABEL)) labelIds.push(LIST_UNSUBSCRIBE_LABEL);
+  // A vacation responder answers from the user's account. This action returns no headers, so the subject is all there is to go by.
+  if (isFromMe && isAutoReplySubject(m.subject ?? subject) && !labelIds.includes(AUTO_REPLY_LABEL)) labelIds.push(AUTO_REPLY_LABEL);
   const text = body || stripQuoted(m.snippet ?? "");
   return {
     id: m.messageId ?? m.id ?? "",
@@ -60,14 +67,35 @@ export function mailFromGetThreads(m: GetThreadsMessage, threadId: string, subje
     labelIds,
     isFromMe,
     messageIdHeader: m.messageIdHeader,
+    ...(m.attachments?.length ? { attachments: numberAttachments(m.attachments.map((a) => ({ filename: a.filename, mimeType: a.mimeType, size: a.size, providerId: a.attachmentId }))) } : {}),
   };
 }
 
+/**
+ * Gmail lists an unsent draft as a message of its thread, labelled DRAFT and written from the user's own
+ * address. It was never sent, so it is not part of the conversation: counted as one, it reads as "you replied"
+ * and closes the thread. Remail's own drafts live in its `drafts` table, not here.
+ */
+const isDraft = (labelIds: string[] | undefined) => Boolean(labelIds?.includes("DRAFT"));
+
+/**
+ * Whose message this is. Gmail labels everything the user sent SENT, whatever address or app sent it, so that
+ * label decides. The address in From proves nothing by itself: mail that sits in the inbox without SENT was
+ * received (a spoof, a form on the user's own site, a scanner), and treating it as the user's own would hide
+ * it from sorting and screening and close its thread as "You replied". Without either label (an archived
+ * copy, a payload with no labels) the address still decides.
+ */
+export function gmailFromMe(fromEmail: string, labelIds: string[], me: string): boolean {
+  if (labelIds.includes("SENT")) return true;
+  return me !== "" && fromEmail === me && !labelIds.includes("INBOX");
+}
+
 export function threadFromGetThreads(t: GetThreadsThread, me: string): ThreadRecord | null {
-  const first = t.messages?.[0];
+  const sent = (t.messages ?? []).filter((m) => !isDraft(m.labelIds));
+  const first = sent[0];
   if (!t.id || !first) return null;
   const subject = first.subject ?? "(no subject)";
-  const messages = (t.messages ?? [])
+  const messages = sent
     .filter((m) => m.messageId ?? m.id)
     .map((m) => mailFromGetThreads(m, t.id, subject, me))
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -101,7 +129,7 @@ export function participantsOf(messages: Mail[]): { name: string; email: string 
 // ---- raw Gmail thread (GET users/me/threads/{id}) ---------------------------
 
 type Header = { name?: string; value?: string };
-interface Part { mimeType?: string; filename?: string; body?: { data?: string }; parts?: Part[]; headers?: Header[] }
+interface Part { mimeType?: string; filename?: string; body?: { data?: string; attachmentId?: string; size?: number }; parts?: Part[]; headers?: Header[] }
 export interface RawMessage { id?: string; threadId?: string; internalDate?: string; labelIds?: string[]; snippet?: string; payload?: Part }
 
 const header = (headers: Header[] | undefined, name: string) => headers?.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value ?? "";
@@ -128,6 +156,21 @@ function extract(payload: Part | undefined): { plain: string; html: string; cale
   return out;
 }
 
+/** The files attached to a raw Gmail message: every part with a file name and an attachment id, in order. Inline images (a Content-ID and an inline disposition) are left out. */
+export function attachmentsOfRaw(payload: Part | undefined): MailAttachment[] {
+  const found: { filename?: string; mimeType?: string; size?: number; providerId?: string }[] = [];
+  const stack: Part[] = payload ? [payload] : [];
+  while (stack.length) {
+    const p = stack.shift()!;
+    if (p.parts) stack.unshift(...p.parts);
+    if (!p.filename || !p.body?.attachmentId) continue;
+    const inline = /^\s*inline/i.test(header(p.headers, "Content-Disposition")) && Boolean(header(p.headers, "Content-ID"));
+    if (inline) continue;
+    found.push({ filename: p.filename, mimeType: p.mimeType, size: p.body.size, providerId: p.body.attachmentId });
+  }
+  return numberAttachments(found);
+}
+
 /** The ICS event attached to this message, when it carries one. */
 export function icsOf(raw: RawMessage): IcsEvent | null {
   const ex = extract(raw.payload);
@@ -141,7 +184,12 @@ export function mailFromRaw(raw: RawMessage, me: string): Mail {
   const from = parseFrom(header(h, "From"));
   const labelIds = [...(raw.labelIds ?? [])];
   if (header(h, "List-Unsubscribe") && !labelIds.includes(LIST_UNSUBSCRIBE_LABEL)) labelIds.push(LIST_UNSUBSCRIBE_LABEL);
+  // A high-priority flag is the sender's own say-so: marked so it counts as pressure, never as a reason to rank it up.
+  if ((h ?? []).some((x) => isPriorityHeader(x.name ?? "", x.value ?? "")) && !labelIds.includes(PRIORITY_FLAG_LABEL)) labelIds.push(PRIORITY_FLAG_LABEL);
   const body = stripQuoted(plain);
+  const isFromMe = gmailFromMe(from.email, labelIds, me);
+  // A responder's message says so in its headers (Auto-Submitted), whatever subject the user gave it.
+  if (isFromMe && isAutoReply({ subject: header(h, "Subject"), headers: h }) && !labelIds.includes(AUTO_REPLY_LABEL)) labelIds.push(AUTO_REPLY_LABEL);
   return {
     id: raw.id ?? "",
     threadId: raw.threadId ?? raw.id ?? "",
@@ -155,14 +203,23 @@ export function mailFromRaw(raw: RawMessage, me: string): Mail {
     hiddenText: ex.calendar ? "" : hiddenText(ex.html, ex.plain),
     snippet: cleanSnippet(raw.snippet ?? body),
     labelIds,
-    isFromMe: (me !== "" && from.email === me) || labelIds.includes("SENT"),
+    isFromMe,
     messageIdHeader: header(h, "Message-ID") || header(h, "Message-Id") || undefined,
+    ...(attachmentsOfRaw(raw.payload).length ? { attachments: attachmentsOfRaw(raw.payload) } : {}),
+    ...(header(h, "List-Unsubscribe") ? { listUnsubscribe: header(h, "List-Unsubscribe"), ...(header(h, "List-Unsubscribe-Post") ? { listUnsubscribePost: header(h, "List-Unsubscribe-Post") } : {}) } : {}),
   };
+}
+
+/** The two unsubscribe headers of one message of a raw thread, or null. */
+export function unsubscribeHeadersOfRaw(data: { messages?: RawMessage[] } | null | undefined, messageId: string): { listUnsubscribe: string; listUnsubscribePost: string | null } | null {
+  const m = (data?.messages ?? []).find((x) => x.id === messageId);
+  const value = header(m?.payload?.headers, "List-Unsubscribe");
+  return value ? { listUnsubscribe: value, listUnsubscribePost: header(m?.payload?.headers, "List-Unsubscribe-Post") || null } : null;
 }
 
 export function threadFromRaw(data: { id?: string; messages?: RawMessage[] }, me: string): ThreadRecord | null {
   if (!data?.id) return null;
-  const messages = (data.messages ?? []).filter((m) => m.id).map((m) => mailFromRaw(m, me)).sort((a, b) => a.date.localeCompare(b.date));
+  const messages = (data.messages ?? []).filter((m) => m.id && !isDraft(m.labelIds)).map((m) => mailFromRaw(m, me)).sort((a, b) => a.date.localeCompare(b.date));
   if (!messages.length) return null;
   const last = messages[messages.length - 1]!;
   return {

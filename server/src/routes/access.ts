@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { and, desc, eq, ne } from "drizzle-orm";
-import { CALENDAR_SCOPES, GMAIL_SCOPES, OUTLOOK_CALENDAR_SCOPES, OUTLOOK_MAIL_SCOPES, ZOOM_SCOPES, calendarReceiptDemo, conferencing, getMailProvider, ledger, schema, type AccessResponse } from "@rill/core";
+import { OneConnectError, type ReachableConnection } from "@withone/connect/server";
+import { CALENDAR_SCOPES, GMAIL_SCOPES, OUTLOOK_CALENDAR_SCOPES, OUTLOOK_MAIL_SCOPES, ZOOM_SCOPES, calendarReceiptDemo, conferencing, getMailProvider, grantedByAccess, ledger, schema, scopeAction, type AccessResponse } from "@remail/core";
 import { connectConfigured } from "../config.js";
 import type { AppEnv } from "../deps.js";
 import { badRequest, notFound } from "../errors.js";
@@ -24,12 +25,36 @@ accessRoutes.get("/mailboxes/:id/access", async (c) => {
   const outlook = mailbox.mailProvider === "outlook-mail";
   const mailScopes = outlook ? OUTLOOK_MAIL_SCOPES : GMAIL_SCOPES;
   const calendarScopes = mailbox.calendarProvider === "outlook-calendar" ? OUTLOOK_CALENDAR_SCOPES : CALENDAR_SCOPES;
+  // What the grant really allows, when there is a live one and One's listing says so. A grant can be narrower
+  // than the ask: made before an action was added to it (attachments), or narrowed by the user (no sending).
+  // The sample, and a listing with no access information, keep the static answer: what Remail asks for.
+  let reach: ReachableConnection[] | null = null;
+  const oneConnect = c.get("deps").oneConnect;
+  if (mailbox.source === "live" && mailbox.mode === "connect" && oneConnect) {
+    try {
+      reach = await oneConnect.listConnections(user.id);
+    } catch (e) {
+      if (e instanceof OneConnectError && e.code === "reconnect_required") throw e;
+      reach = null; // One could not be reached: the static answer, marked as such
+    }
+  }
+  const accessOf = (key: string | null, platform: string) => (reach ?? []).find((r) => (key ? r.key === key : r.platform === platform))?.access ?? null;
+  const mailAccess = accessOf(mailbox.connectionKey, mailbox.mailProvider);
+  const calendarAccess = mailbox.calendarProvider ? accessOf(mailbox.calendarConnectionKey, mailbox.calendarProvider) : null;
+  const zoomAccess = accessOf(null, "zoom");
+  let fromGrant = false;
+  const row = (s: { action: string; level: "read" | "write"; why: string; granted?: boolean }, access: ReachableConnection["access"] | null) => {
+    const action = scopeAction(s.action);
+    const live = action ? grantedByAccess(access, action) : null;
+    if (live !== null) fromGrant = true;
+    return { action: s.action, level: s.level, granted: live ?? s.granted ?? true, why: s.why };
+  };
   const scopes = [
-    ...mailScopes.map((s) => ({ action: s.action as string, level: s.level, granted: "granted" in s ? s.granted : true, why: s.why })),
+    ...mailScopes.map((s) => row(s, mailAccess)),
     ...(mailbox.calendarProvider
-      ? calendarScopes.map((s) => ({ action: s.action as string, level: s.level, granted: "granted" in s ? s.granted : true, why: s.why }))
+      ? calendarScopes.map((s) => row(s, calendarAccess))
       : [{ action: "calendar.connect", level: "read" as const, granted: false, why: `Connect ${outlook ? "Outlook Calendar" : "Google Calendar"} to see your day beside your mail` }]),
-    ...((await conferencing.available(ctx)).available.includes("zoom") ? ZOOM_SCOPES.map((s) => ({ action: s.action, level: s.level, granted: true, why: s.why })) : []),
+    ...((await conferencing.available(ctx)).available.includes("zoom") ? ZOOM_SCOPES.map((s) => row(s, zoomAccess)) : []),
   ];
   const body: AccessResponse = {
     grant: {
@@ -37,6 +62,7 @@ accessRoutes.get("/mailboxes/:id/access", async (c) => {
       holder,
       status,
       scopes,
+      scopesFrom: fromGrant ? "grant" : "static",
       oneActivityUrl: connectConfigured(env) ? "https://app.withone.ai/connect/activity" : null,
     },
     // Replayed recordings are bookkeeping, not calls the user granted; keep them out of the trust screen.
@@ -67,7 +93,7 @@ accessRoutes.post("/mailboxes/:id/access/receipt-demo", async (c) => {
   return c.json(row);
 });
 
-/** The calendar receipt: Rill can answer invites and create events, but it cannot delete your meetings. */
+/** The calendar receipt: Remail can answer invites and create events, but it cannot delete your meetings. */
 accessRoutes.post("/mailboxes/:id/access/calendar-receipt-demo", async (c) => {
   const { ctx } = await loadMailboxCtx(c);
   const row = await calendarReceiptDemo(ctx);

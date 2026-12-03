@@ -1,5 +1,5 @@
 import type { Ctx, Recording, Writer, WriterCompletion } from "../../contract.js";
-import { fixtures, isFixtureThreadId } from "../../fixtures.js";
+import { fillSampleDates, fixtures, isFixtureThreadId, sampleDatesAt } from "../../fixtures.js";
 import { ledger } from "../../ledger.js";
 
 // Sample mailboxes replay the writer's recorded answers from
@@ -30,7 +30,9 @@ export function fixtureWriter(inner: Writer | null): Writer {
       const key = input.recordingKey;
       const started = Date.now();
       if (key) {
-        const text = recordedText(fixtures.readRecording(ctx.env.ROOT, key.threadId), key.key);
+        const recorded = recordedText(fixtures.readRecording(ctx.env.ROOT, key.threadId), key.key);
+        // A recorded summary or draft that names a date gets the one the mail itself was given when the sample was opened.
+        const text = recorded === null ? null : fillSampleDates(ctx.env.ROOT, recorded, sampleDatesAt(ctx.mailbox));
         if (text !== null) {
           const ms = Date.now() - started;
           const row = await ledger.record(ctx.db, {
@@ -66,12 +68,20 @@ export function fixtureWriter(inner: Writer | null): Writer {
           const patch: Partial<Recording> & Record<string, unknown> = { writerModel: out.model };
           if (key.key === "summary") {
             try {
-              const parsed = JSON.parse(out.text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { summary?: string; ask?: string | null };
-              if (typeof parsed.summary === "string") patch.summary = { summary: parsed.summary, ask: typeof parsed.ask === "string" ? parsed.ask : null };
+              const parsed = JSON.parse(out.text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { summary?: string; ask?: string | null; gist?: string | null };
+              if (typeof parsed.summary === "string") patch.summary = { summary: parsed.summary, ask: typeof parsed.ask === "string" ? parsed.ask : null, ...(typeof parsed.gist === "string" ? { gist: parsed.gist } : {}) };
             } catch {
               // not JSON: the caller will reject it; nothing to record
             }
           } else if (key.key === "draft") patch.draft = out.text;
+          else if (key.key === "drafts2") {
+            try {
+              const parsed = JSON.parse(out.text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")) as { answers?: { label: string; body: string }[] };
+              if (Array.isArray(parsed.answers)) patch.drafts2 = { answers: parsed.answers };
+            } catch {
+              // not JSON: draftTwo falls back to one draft; nothing to record
+            }
+          }
           else patch[key.key] = out.text;
           fixtures.writeRecording(ctx.env.ROOT, key.threadId, patch);
         }

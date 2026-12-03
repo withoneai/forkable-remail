@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Alex Kim from GrowthLoop, a lifecycle email agency, noticed Acme's onboarding emails stop after day 2 and offers three free ideas for the day 3 to 14 sequence. The pitch cites a 20 to 35% week two activation lift, which is unverified.",
-    "ask": "Reply if you want the three free onboarding ideas sent."
+    "ask": "Reply if you want the three free onboarding ideas sent.",
+    "gist": "Alex offers free ideas for your onboarding emails."
   },
   "jev": {
     "answers": {

@@ -1,15 +1,15 @@
-// Smoke test for the email2 port on a live mailbox: inbox tabs in the Gmail
+// Smoke test for mail filtering on a live mailbox: inbox tabs in the Gmail
 // query and the judging queue, Jev failing closed (hold, then the writer
 // judges without drafts), reconcile requeuing a thread with no lane, and
 // follow-ups bringing a done thread back once. A stubbed grant, no network,
-// no keys. Needs a Postgres: the embedded one Rill already runs (~/.rill/db),
+// no keys. Needs a Postgres: the embedded one Remail already runs (~/.remail/db),
 // into a scratch database that is dropped at the end.
 // Run: pnpm exec tsx scripts/smoke-filtering.ts
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { and, eq } from "drizzle-orm";
-import { createDb, ensureDatabase, followUps, newId, reconcile, runMigrations, schema, sync, type Ctx } from "@rill/core";
+import { createDb, ensureDatabase, followUps, newId, reconcile, runMigrations, schema, sync, type Ctx } from "@remail/core";
 import type { OneConnectClient } from "@withone/connect/server";
 import { loadEnv } from "../src/config.js";
 
@@ -19,8 +19,8 @@ function check(name: string, ok: boolean, detail?: string) {
   if (!ok) failures++;
 }
 
-const PG = process.env.SMOKE_PG ?? "postgres://rill:rill@127.0.0.1:55439";
-const NAME = `rill_smoke_${Date.now()}`;
+const PG = process.env.SMOKE_PG ?? "postgres://remail:remail@127.0.0.1:55439";
+const NAME = `remail_smoke_${Date.now()}`;
 await ensureDatabase(`${PG}/postgres`, NAME);
 const { db, pool } = createDb(`${PG}/${NAME}`);
 await runMigrations(db);
@@ -113,7 +113,7 @@ try {
   const r2 = await sync.judgePending(await ctxNow());
   const st2 = await stateOf(filing);
   check("after the hour the writer judges it", r2.judged === 1 && st2?.judgedBy === "writer-fallback", `${JSON.stringify(r2)} ${st2?.judgedBy}`);
-  check("degraded: Check on with the reason", st2?.check === true && /Jev was down/.test(st2?.checkReason ?? ""), st2?.checkReason ?? "");
+  check("degraded: Check on with the reason", st2?.check === true && /sorting was unavailable for over an hour/.test(st2?.checkReason ?? ""), st2?.checkReason ?? "");
   const drafts = await db.select().from(schema.drafts).where(eq(schema.drafts.threadId, filing));
   check("degraded: no draft written", drafts.length === 0, String(drafts.length));
 

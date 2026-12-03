@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { ApiMailbox, MeResponse } from "@rill/core/api-types";
+import type { ApiMailbox, MeResponse } from "@remail/core/api-types";
 import { useMe } from "./queries";
 
-const KEY = "rill.mailbox";
+const KEY = "remail.mailbox";
 
 interface MailboxCtx {
   me: MeResponse | undefined;

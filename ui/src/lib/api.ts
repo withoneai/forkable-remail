@@ -1,12 +1,16 @@
 // Typed fetch wrapper over docs/CONTRACT.md "Server API".
 import type {
+  ChooseDraftResponse, NextResponse,
   AccessResponse, AllInboxResponse, ApiCalendar, ApiChat, ApiChatMessage, ApiDraft, ApiEvent, ApiGoal, ApiMailbox, ApiSettings, ApiVip, AskResponse, BriefResponse,
   CalendarPatchInput, CalendarResponse, ComposeInput, ComposeResponse, ConferencingResponse, ContactsResponse, EventPatchInput, CreateEventInput, CreateEventResponse, EnginesResponse, EventResponse, FreeBusyResponse, GoalInput, InboxResponse,
+  AccuracyResponse, BriefEmailResponse, ComposeSendResponse, FiledResponse, FilingSuggestionsResponse, ReviewInput, ReviewResponse, ReviewResult, SenderRule, SenderRuleInput, SenderRulesResponse,
+  ThreadIdsInput, ThreadIdsResponse, UnsubscribeResponse, VoiceResponse,
   InboxRow, LedgerRow, MeetingPrep, MeResponse, OfferTimesInput, OfferTimesResponse, OnboardingSuggestions,
   PaletteResponse, ProposeTimeResponse, RsvpAction, SyncResponse, ThreadAction, ThreadHtmlResponse, ThreadResponse, VipInput, VipSuggestion,
-} from "@rill/core/api-types";
-import type { ConnectFieldName, ConnectSetupInput, ConnectSetupResponse } from "@rill/core/connect-setup";
-import type { Lane } from "@rill/core/types";
+} from "@remail/core/api-types";
+import type { ConnectFieldName, ConnectSetupInput, ConnectSetupResponse } from "@remail/core/connect-setup";
+import type { Lane } from "@remail/core/types";
+import type { OnboardingChange, OnboardingView } from "@remail/core/onboarding";
 
 export const API_BASE = "/api/v1";
 
@@ -24,7 +28,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method,
     headers: body === undefined ? {} : { "content-type": "application/json" },
@@ -60,6 +64,8 @@ export const api = {
   connectSetup: () => request<ConnectSetupResponse>("GET", "/setup/connect"),
   saveConnectSetup: (input: ConnectSetupInput) => request<ConnectSetupResponse>("POST", "/setup/connect", input),
   removeConnectSetup: (name: ConnectFieldName) => request<ConnectSetupResponse>("DELETE", `/setup/connect/${name}`),
+  createConnectApp: () => request<ConnectSetupResponse>("POST", "/setup/connect/create"),
+  cancelConnectApp: () => request<ConnectSetupResponse>("DELETE", "/setup/connect/create"),
 
   createSampleMailbox: () => request<ApiMailbox>("POST", "/mailboxes/sample"),
 
@@ -73,15 +79,53 @@ export const api = {
   writeDraft: (id: string, threadId: string, instructions?: string) =>
     request<ApiDraft>("POST", `/mailboxes/${id}/threads/${threadId}/draft`, instructions ? { instructions } : {}),
   updateDraft: (id: string, draftId: string, body: string) => request<ApiDraft>("PUT", `/mailboxes/${id}/drafts/${draftId}`, { body }),
+  /** The recipients the person changed on a reply (To, Cc, Bcc). The body saves through `updateDraft`. */
+  updateDraftRecipients: (id: string, draftId: string, r: { to?: string[]; cc?: string[]; bcc?: string[] }) => request<ApiDraft>("PUT", `/mailboxes/${id}/drafts/${draftId}`, r),
   saveDraft: (id: string, draftId: string) => request<ApiDraft>("POST", `/mailboxes/${id}/drafts/${draftId}/save`),
   sendDraft: (id: string, draftId: string) => request<ApiDraft>("POST", `/mailboxes/${id}/drafts/${draftId}/send`),
+  chooseDraft: (id: string, draftId: string, option: number) => request<ChooseDraftResponse>("POST", `/mailboxes/${id}/drafts/${draftId}/choose`, { option }),
+  next: (id: string) => request<NextResponse>("GET", `/mailboxes/${id}/next`),
+  nextAll: () => request<NextResponse>("GET", "/next/all"),
   discardDraft: (id: string, draftId: string) => request<void>("POST", `/mailboxes/${id}/drafts/${draftId}/discard`),
   compose: (id: string, input: ComposeInput) => request<ComposeResponse>("POST", `/mailboxes/${id}/compose`, input),
+  /** A new message, sent. Only ever called from the Send button in Compose. */
+  composeSend: (id: string, input: ComposeInput) => request<ComposeSendResponse>("POST", `/mailboxes/${id}/compose/send`, input),
+  /** Unsubscribes from the sender of the thread's latest message and says what was done: one click, a draft to send, a page to open, or nothing. */
+  unsubscribe: (id: string, threadId: string) => request<UnsubscribeResponse>("POST", `/mailboxes/${id}/threads/${threadId}/unsubscribe`),
+
+  // Closing the loop: what Remail would file, what it filed, clearing a lane, undo for many.
+  filingSuggestions: (id: string) => request<FilingSuggestionsResponse>("GET", `/mailboxes/${id}/filing/suggestions`),
+  /** Always names the threads: the answer is what was really filed, and can be shorter than what was sent. */
+  fileSuggestions: (id: string, threadIds: string[]) => request<ThreadIdsResponse>("POST", `/mailboxes/${id}/filing/file`, { threadIds }),
+  filed: (id: string, since?: string) => request<FiledResponse>("GET", `/mailboxes/${id}/filed${q({ since })}`),
+  /** `always` also tells Remail never to file mail from each thread's sender again. */
+  undoFiled: (id: string, input: ThreadIdsInput & { since?: string }) => request<ThreadIdsResponse>("POST", `/mailboxes/${id}/filed/undo`, input),
+  /** Always names the threads: the answer is what was really cleared, and can be shorter than what was sent. */
+  clearLane: (id: string, lane: Lane, threadIds: string[]) => request<ThreadIdsResponse>("POST", `/mailboxes/${id}/lanes/${lane}/done`, { threadIds }),
+  undoThreads: (id: string, threadIds: string[], always = false) => request<ThreadIdsResponse>("POST", `/mailboxes/${id}/threads/undo`, always ? { threadIds, always } : { threadIds }),
+  /** Every standing rule for a sender, of both kinds: "always in a lane" and "never file". */
+  senderRules: (id: string) => request<SenderRulesResponse>("GET", `/mailboxes/${id}/sender-rules`),
+  setSenderRule: (id: string, email: string, input: SenderRuleInput) => request<SenderRule>("PUT", `/mailboxes/${id}/sender-rules/${encodeURIComponent(email)}`, input),
+  removeSenderRule: (id: string, email: string, kind: SenderRule["kind"]) => request<void>("DELETE", `/mailboxes/${id}/sender-rules/${encodeURIComponent(email)}${q({ kind })}`),
+
+  // Check Remail's work.
+  review: (id: string) => request<ReviewResponse>("GET", `/mailboxes/${id}/review`),
+  submitReview: (id: string, input: ReviewInput) => request<ReviewResult>("POST", `/mailboxes/${id}/review`, input),
+  accuracy: (id: string) => request<AccuracyResponse>("GET", `/mailboxes/${id}/accuracy`),
+  /** The recorded safety tests. `results` is null until they have been run and saved. */
+  injections: (id: string) => request<import("@remail/core/api-types").InjectionsResponse>("GET", `/mailboxes/${id}/accuracy/injections`),
+
+  voice: (id: string) => request<VoiceResponse>("GET", `/mailboxes/${id}/voice`),
+  saveVoice: (id: string, lines: string[]) => request<VoiceResponse>("PUT", `/mailboxes/${id}/voice`, { lines }),
+  relearnVoice: (id: string) => request<VoiceResponse>("POST", `/mailboxes/${id}/voice/relearn`),
+  emailBrief: (id: string) => request<BriefEmailResponse>("POST", `/mailboxes/${id}/brief/email`, {}),
 
   goals: (id: string) => request<ApiGoal[]>("GET", `/mailboxes/${id}/goals`),
   createGoal: (id: string, input: GoalInput) => request<ApiGoal>("POST", `/mailboxes/${id}/goals`, input),
   updateGoal: (id: string, goalId: string, input: Partial<GoalInput>) => request<ApiGoal>("PUT", `/mailboxes/${id}/goals/${goalId}`, input),
   deleteGoal: (id: string, goalId: string) => request<void>("DELETE", `/mailboxes/${id}/goals/${goalId}`),
+  /** Your goal order, the whole list: first is most important. */
+  reorderGoals: (id: string, ids: string[]) => request<ApiGoal[]>("PUT", `/mailboxes/${id}/goals/order`, { ids }),
 
   vips: (id: string) => request<ApiVip[]>("GET", `/mailboxes/${id}/vips`),
   createVip: (id: string, input: VipInput) => request<ApiVip>("POST", `/mailboxes/${id}/vips`, input),
@@ -90,7 +134,14 @@ export const api = {
   suggestVips: (id: string) => request<VipSuggestion[]>("POST", `/mailboxes/${id}/vips/suggest`),
 
   onboardingSuggestions: (id: string) => request<OnboardingSuggestions>("GET", `/mailboxes/${id}/onboarding/suggestions`),
-  brief: (id: string, date?: string) => request<BriefResponse>("GET", `/mailboxes/${id}/brief${q({ date })}`),
+  /** The setup screen's Start (or Skip, with nothing in it): VIPs, goals in the order ticked, the browser's time zone. docs/ONBOARDING.md. */
+  onboardingSetup: (id: string, input: { vips: { name: string; email: string }[]; goals: { title: string; detail: string }[]; timezone?: string }) =>
+    request<{ vips: number; goals: number }>("POST", `/mailboxes/${id}/onboarding/setup`, input),
+  /** One mark on the person's first run: a tip learned, a checklist item done, tips or the checklist off. */
+  onboardingMark: (change: OnboardingChange) => request<OnboardingView>("POST", "/onboarding", change),
+  onboardingReset: (id: string) => request<OnboardingView>("POST", `/mailboxes/${id}/onboarding/reset`),
+  /** `refresh` writes today's brief again instead of returning the stored copy. */
+  brief: (id: string, date?: string, refresh = false) => request<BriefResponse>("GET", `/mailboxes/${id}/brief${q({ date, refresh: refresh ? 1 : undefined })}`),
   ask: (id: string, question: string) => request<AskResponse>("POST", `/mailboxes/${id}/ask`, { q: question }),
   access: (id: string) => request<AccessResponse>("GET", `/mailboxes/${id}/access`),
   receiptDemo: (id: string) => request<LedgerRow>("POST", `/mailboxes/${id}/access/receipt-demo`),

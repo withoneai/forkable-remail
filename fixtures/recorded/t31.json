@@ -1,7 +1,7 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Nina Patel of Brightwater Design confirms the signed contract arrived and the deposit has been received. She will begin the brand refresh on the 27th and send first-round directions the following week.",
+    "summary": "Nina Patel of Brightwater Design confirms the signed contract arrived and the deposit has been received. She will begin the brand refresh on the {{date:wd1+5:Do}} and send first-round directions the following week.",
     "ask": null
   },
   "jev": {

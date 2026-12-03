@@ -1,7 +1,7 @@
 import type { MailProviderKey } from "./types.js";
 
-// Which inbox tabs Rill reads. Gmail sorts mail into Primary, Promotions,
-// Updates, Social and Forums; Outlook into Focused and Other. Rill reads only
+// Which inbox tabs Remail reads. Gmail sorts mail into Primary, Promotions,
+// Updates, Social and Forums; Outlook into Focused and Other. Remail reads only
 // Primary (Focused) by default, so a newsletter never costs a fetch or a Jev
 // call. The same list filters three places: the provider query at import, the
 // judging queue, and the inbox rows, so turning a tab off hides it at once.
@@ -27,6 +27,12 @@ export const CATEGORIES_BY_PROVIDER: Record<MailProviderKey, { key: MailCategory
 };
 
 /** Outlook's "Other" pile rides in labelIds as this mark, next to Gmail's own CATEGORY_* labels. */
+/**
+ * Rides in Mail.labelIds on an Outlook message that the provider's folder data says sits in the Inbox folder.
+ * Outlook's "INBOX" label is synthetic (every inbound message carries it, whatever folder it is in); this one
+ * is only there when the folder is known. Never written back to the mailbox.
+ */
+export const FOLDER_INBOX_LABEL = "REMAIL_FOLDER_INBOX";
 export const OUTLOOK_OTHER_LABEL = "CATEGORY_OTHER";
 
 export function normalizeCategories(input: unknown): MailCategory[] {

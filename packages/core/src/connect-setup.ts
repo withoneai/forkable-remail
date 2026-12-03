@@ -72,13 +72,51 @@ export interface ConnectFieldStatus {
   hint: string | null;
 }
 
+/** Why `one connect create` could not run or did not finish. */
+export type ConnectCreateErrorCode = "cli_missing" | "not_logged_in" | "node_upgrade" | "busy" | "timeout" | "cancelled" | "failed";
+
+/**
+ * The "Create my Connect app" run: `one --agent connect create` in the repo
+ * root. The link is the approval page; it is not a secret, but it is only
+ * ever returned to this computer's own setup screen, never logged.
+ */
+export interface ConnectCreateStatus {
+  /** checking: making sure the One CLI is there and logged in. waiting: the approval page is open. */
+  phase: "idle" | "checking" | "waiting" | "done" | "failed";
+  link: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** When the CLI stops waiting for approval. */
+  expiresAt: string | null;
+  outcome: "created" | "updated" | "unchanged" | null;
+  /** The app's client id, once approved. Not a secret. */
+  clientId: string | null;
+  error: { code: ConnectCreateErrorCode; message: string; upgrade?: string } | null;
+}
+
+export const IDLE_CREATE: ConnectCreateStatus = { phase: "idle", link: null, startedAt: null, finishedAt: null, expiresAt: null, outcome: null, clientId: null, error: null };
+
 export interface ConnectSetupResponse {
   /** false when hosted: the setup screen is for local mode only. */
   available: boolean;
   /** Sign in with One is on. */
   configured: boolean;
-  /** Where the running app came from. "env" is the old .env path. */
+  /**
+   * Where the running app's ids come from. "env": ONE_CLIENT_ID in .env (what
+   * `pnpm connect` writes), which wins over a different app saved here.
+   * "store": the app pasted on this screen.
+   */
   source: "store" | "env" | null;
+  /** The running app's client id. Not a secret; shown so you know which app. */
+  clientId: string | null;
+  /** A client id is known but the client secret or the Connect key is missing. */
+  needsSecrets: boolean;
+  /** Required values the running app still lacks. */
+  missing: ConnectFieldName[];
+  /** A different app is saved on this screen and is not used, because .env names another. Last four of its client id. */
+  shadowed: { hint: string } | null;
+  /** The "Create my Connect app" run. */
+  create: ConnectCreateStatus;
   /** The exact address to register as the app's redirect URI. */
   redirectUri: string;
   /** Where saved values go on this computer. */

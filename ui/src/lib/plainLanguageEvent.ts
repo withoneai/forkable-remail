@@ -66,7 +66,8 @@ export function parsePlainLanguageEvent(text: string, now = new Date(), tz = Int
     remaining = remaining.replace(time[0], "").trim();
   }
 
-  let durationMin = 30;
+  // Half an hour unless the words say otherwise: a meal is an hour, and "for 45 min" wins over both.
+  let durationMin = /\b(breakfast|brunch|lunch|dinner)\b/i.test(remaining) ? 60 : 30;
   const dur = remaining.match(DURATION_RE);
   if (dur) {
     const n = Number(dur[1]);
@@ -84,6 +85,8 @@ export function parsePlainLanguageEvent(text: string, now = new Date(), tz = Int
   // "thu 1pm" typed on a Thursday means today unless 1pm has passed, then next week.
   if (sameWeekday && start.getTime() <= now.getTime()) start = zonedInstant(base.getUTCFullYear(), base.getUTCMonth() + 1, base.getUTCDate() + 7, hour, minute, tz);
   const end = new Date(start.getTime() + durationMin * 60_000);
-  const title = remaining.replace(/\b(w\/|with)(?=\s|$)/gi, "with").replace(/\s+(at|on)$/i, "").replace(/\s{2,}/g, " ").trim() || "New event";
+  const words = remaining.replace(/\b(w\/|with)(?=\s|$)/gi, "with").replace(/\s+(at|on)$/i, "").replace(/\s{2,}/g, " ").trim();
+  // "lunch with Priya" is a title, so it starts with a capital like every other event on the calendar.
+  const title = words ? words.charAt(0).toUpperCase() + words.slice(1) : "New event";
   return { title, start, end, confidence: matched ? 0.85 : 0.4, withName };
 }

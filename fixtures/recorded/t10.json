@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Recruiter Hannah Brooks sends two pre-screened senior backend candidates: Devi Raman, a fintech payments tech lead expecting $200k to $220k, and Paul Nkemelu, a serial first senior hire expecting $210k. Both can take a first call this week.",
-    "ask": "Pick which candidate to meet, or say what to change in the search."
+    "ask": "Pick which candidate to meet, or say what to change in the search.",
+    "gist": "Hannah sent two senior backend candidates to consider."
   },
   "draft": "Thanks for sending these over, Hannah.\n\nI'm going to go through both with Marcus before deciding who to meet, and I'll come back to you on that shortly. One question that would help in the meantime: how flexible is Paul on timing and on whether a move to the Bay Area is needed, or could he work remotely from Denver for a while? Also, is Devi currently interviewing elsewhere, so we know how quickly we'd need to move?\n\nAppreciate you working on this with us.\n\nBest,\nDana",
   "jev": {

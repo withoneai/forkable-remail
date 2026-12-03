@@ -29,13 +29,14 @@ export function Tabs<K extends string>({ value, onChange, options, className, si
             className={cn(
               "relative inline-flex items-center gap-1.5 rounded-md font-medium transition-colors duration-100",
               size === "sm" ? "h-6 px-2 text-xs" : "h-7 px-2.5 text-13",
+              "max-sm:h-9 max-sm:px-2.5",
               active ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-card-hover hover:text-foreground",
               "disabled:opacity-40",
             )}
           >
             {o.label}
             {o.count !== undefined && o.count > 0 && (
-              <span className={cn("tnum text-11", active ? "text-muted-foreground" : "text-muted-foreground/70")}>{o.count}</span>
+              <span className="tnum text-11 text-muted-foreground">{o.count}</span>
             )}
           </button>
         );

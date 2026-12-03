@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Lucas Ferreira, a job candidate, thanks Dana for their conversation yesterday and says he is more interested in the role and the platform work for next year. He says Marcus told him the next step is with Dana.",
-    "ask": "Next step on the hiring process; he is open to helping."
+    "ask": "Next step on the hiring process; he is open to helping.",
+    "gist": "Lucas, a candidate, wants to know the next step."
   },
   "draft": "I really enjoyed getting to talk through the platform work with you, Lucas.\n\nI'm still working through a few things on our side, so I don't have a firm next step to share yet. Do you have any timing constraints, or other processes with deadlines coming up? I'd like to keep your timeline in mind as we decide.\n\nBest,\nDana",
   "jev": {

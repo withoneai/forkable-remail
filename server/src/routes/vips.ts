@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
-import { fixtures, getMailProvider, newId, schema, sync, type ApiVip, type OnboardingSuggestions, type VipInput, type VipRules } from "@rill/core";
+import { getMailProvider, newId, schema, sync, type ApiVip, type VipInput, type VipRules } from "@remail/core";
 import type { AppEnv } from "../deps.js";
 import { badRequest, notFound } from "../errors.js";
 import { loadMailboxCtx, matched7d, readJson } from "./lib.js";
@@ -92,10 +92,4 @@ vipRoutes.delete("/mailboxes/:id/vips/:vipId", async (c) => {
 vipRoutes.post("/mailboxes/:id/vips/suggest", async (c) => {
   const { ctx } = await loadMailboxCtx(c);
   return c.json(await getMailProvider(ctx.mailbox.mailProvider).sentTo(ctx, 50));
-});
-
-vipRoutes.get("/mailboxes/:id/onboarding/suggestions", async (c) => {
-  const { ctx } = await loadMailboxCtx(c);
-  const body: OnboardingSuggestions = { goals: fixtures.suggestGoals(), vips: await getMailProvider(ctx.mailbox.mailProvider).sentTo(ctx, 8).catch(() => []) };
-  return c.json(body);
 });

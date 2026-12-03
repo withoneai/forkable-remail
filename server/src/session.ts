@@ -1,10 +1,10 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { generateCookie, getCookie, setCookie } from "hono/cookie";
 import { eq } from "drizzle-orm";
-import { newId, schema, type Db, type UserRow } from "@rill/core";
+import { newId, schema, type Db, type UserRow } from "@remail/core";
 import type { AppEnv } from "./deps.js";
 
-export const SID_COOKIE = "rill_sid";
+export const SID_COOKIE = "remail_sid";
 const MAX_AGE = 400 * 24 * 60 * 60; // 400 days, the browser cap
 
 const cookieOptions = (secure: boolean) => ({
@@ -15,7 +15,7 @@ const cookieOptions = (secure: boolean) => ({
   maxAge: MAX_AGE,
 });
 
-/** Mints rill_sid when missing. No user row yet: that happens on the first write. */
+/** Mints remail_sid when missing. No user row yet: that happens on the first write. */
 export const sessionMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
   let sid = getCookie(c, SID_COOKIE);
   const secure = new URL(c.req.url).protocol === "https:" || c.req.header("x-forwarded-proto") === "https";

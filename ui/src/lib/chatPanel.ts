@@ -2,9 +2,9 @@
 // open (so Reader can fold its person rail away), and the sticky per-mailbox
 // choices (width, last open chat, last model) that should survive a reload.
 import { createContext, useContext, useEffect, useState } from "react";
-import type { Lane } from "@rill/core/types";
+import type { Lane } from "@remail/core/types";
 
-export type ChatRouteContext = { kind: "thread"; threadId: string } | { kind: "lane"; lane: Lane };
+export type ChatRouteContext = { kind: "thread"; threadId: string } | { kind: "lane"; lane: Lane } | { kind: "inbox"; place: string };
 
 const ChatOpenCtx = createContext(false);
 export const ChatOpenProvider = ChatOpenCtx.Provider;

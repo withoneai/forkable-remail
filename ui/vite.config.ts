@@ -8,7 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
-      "@rill/core": path.resolve(__dirname, "../packages/core/src"),
+      "@remail/core": path.resolve(__dirname, "../packages/core/src"),
     },
   },
   server: {

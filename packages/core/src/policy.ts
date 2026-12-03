@@ -35,9 +35,30 @@ export interface CompiledPolicy extends Policy {
   laneRules: LaneRule[];
   screening: { quarantine: number | null; strip: number | null; screenedOutNeverJudged: boolean };
   priority: { goalMultiplier: number; tier: Record<VipTier, number>; urgency: [number, number, number, number]; needsReply: number; meetingSoon: number; kind: Partial<Record<Kind, number>> };
-  check: { threshold: number | null; keepLane: boolean };
+  check: { threshold: number | null; keepLane: boolean; moneyBand: boolean };
   drafts: { whenNeedsReply: boolean; respectNeverDraft: boolean; neverSend: boolean };
   followUp: { days: number; businessDays: boolean; vipCanOverride: boolean };
+  /**
+   * Money, a signature or a legal deadline. `neverFile` is a hard rule in code
+   * whether or not INBOX.md repeats it; the floor, the boost and the penalty
+   * exemption come from the file.
+   */
+  money: { neverFile: true; floor: number | null; boost: number; ignoreKindPenalty: boolean; coldPitchFloor: boolean; paidReceiptFloor: boolean; alwaysInBrief: boolean };
+  /**
+   * What Remail may file for you. Each rule is on only when its bullet is in
+   * INBOX.md, so deleting a bullet turns that rule off. The guards are not
+   * here: they always win, in code (see `fileReason`).
+   */
+  filing: {
+    /** Kind confidence at which any cold pitch is filed (not from a VIP or the team). */
+    coldPitch: number | null;
+    /** Kind confidence at which a cold pitch from someone never written to or met is filed. */
+    coldPitchUnknown: number | null;
+    automated: boolean;
+    closedThanks: boolean;
+    resolvedFyi: boolean;
+    inviteOnCalendar: boolean;
+  };
   /** Thresholds INBOX.md states; settings can still override them. */
   thresholds: Partial<Thresholds>;
 }
@@ -138,7 +159,22 @@ function parseLaneConditions(text: string, line: number, original: string): Cond
 
 // ---- compile ---------------------------------------------------------------------
 
-type Section = "lanes" | "screening" | "priority" | "check" | "drafts" | "followups" | "me" | "other";
+/** The "never file ..." bullets INBOX.md may state. Each one is enforced in `fileReason`, whether or not it is written down. */
+const FILING_GUARDS: RegExp[] = [
+  /money|signature|legal deadline/,
+  /pinned/,
+  /check row|check badge/,
+  /ball is with me|reply is owed|i owe/,
+  /my team|teammate/,
+  /quarantined|stripped/,
+  /they owe the next move|waiting on them/,
+  /invitation i have not answered|unanswered invitation/,
+  /urgent|today or sooner/,
+  /i moved|i kept open|kept open|undid/,
+  /sender i told|sender i asked/,
+];
+
+type Section = "lanes" | "screening" | "priority" | "check" | "drafts" | "followups" | "counts" | "money" | "filing" | "me" | "other";
 
 function sectionOf(heading: string): Section {
   const h = heading.toLowerCase();
@@ -149,6 +185,9 @@ function sectionOf(heading: string): Section {
   if (h.startsWith("drafts")) return "drafts";
   if (h.startsWith("follow")) return "followups";
   if (h.startsWith("who i am")) return "me";
+  if (h.startsWith("what counts")) return "counts";
+  if (h.startsWith("money")) return "money";
+  if (h.startsWith("filing") || h.startsWith("auto-filing") || h.startsWith("auto filing")) return "filing";
   return "other";
 }
 
@@ -166,9 +205,11 @@ export function compileInbox(markdown: string): CompiledPolicy {
     laneRules: [],
     screening: { quarantine: null, strip: null, screenedOutNeverJudged: false },
     priority: { goalMultiplier: 5, tier: { inner: 0, key: 0, team: 0 }, urgency: [0, 0, 0, 0], needsReply: 0, meetingSoon: 0, kind: {} },
-    check: { threshold: null, keepLane: true },
+    check: { threshold: null, keepLane: true, moneyBand: false },
     drafts: { whenNeedsReply: false, respectNeverDraft: true, neverSend: true },
     followUp: { days: 3, businessDays: false, vipCanOverride: true },
+    money: { neverFile: true, floor: null, boost: 0, ignoreKindPenalty: false, coldPitchFloor: true, paidReceiptFloor: true, alwaysInBrief: false },
+    filing: { coldPitch: null, coldPitchUnknown: null, automated: false, closedThanks: false, resolvedFyi: false, inviteOnCalendar: false },
     thresholds: {},
   };
   const lines = markdown.split(/\r?\n/);
@@ -283,6 +324,10 @@ export function compileInbox(markdown: string): CompiledPolicy {
         }
       }
       case "check": {
+        if (/money or a signature sits within/.test(c)) {
+          policy.check.moneyBand = true;
+          return;
+        }
         if (/within [\d.]+ of its (line|threshold)/.test(c)) {
           const v = num(c);
           if (v === null) return fail(n, text);
@@ -300,6 +345,8 @@ export function compileInbox(markdown: string): CompiledPolicy {
           policy.check.keepLane = true;
           return;
         }
+        // Stated for the reader; it holds in code whether or not it is written down, like the filing guards.
+        if (/thread i moved/.test(c)) return;
         return fail(n, text);
       }
       case "drafts": {
@@ -327,6 +374,88 @@ export function compileInbox(markdown: string): CompiledPolicy {
         }
         if (/^a vip rule can (shorten|lengthen|change|override)/.test(c)) {
           policy.followUp.vipCanOverride = true;
+          return;
+        }
+        return fail(n, text);
+      }
+      case "counts": {
+        // "automated: probability at least 0.5", "money or a signature: probability at least 0.5"
+        const v = num(c.replace(/^[^:]*:/, ""));
+        if (v === null || v < 0 || v > 1) return fail(n, text);
+        if (/^automated\b/.test(c)) {
+          policy.thresholds.automated = v;
+          return;
+        }
+        if (/^money\b/.test(c) || /^(a )?signature\b/.test(c)) {
+          policy.thresholds.moneyOrSignature = v;
+          return;
+        }
+        if (/^(a )?promise\b/.test(c) || /^(a )?commitment\b/.test(c)) {
+          policy.thresholds.commitment = v;
+          return;
+        }
+        return fail(n, text);
+      }
+      case "money": {
+        if (/^never file/.test(c)) return; // always true: the guard lives in code and cannot be switched off here
+        if (/priority is never below|priority floor|never ranks below/.test(c)) {
+          const v = num(c);
+          if (v === null) return fail(n, text);
+          policy.money.floor = v;
+          return;
+        }
+        if (/^it adds\b|^adds\b/.test(c)) {
+          const v = num(c);
+          if (v === null) return fail(n, text);
+          policy.money.boost = v;
+          return;
+        }
+        if (/ignores? the .*penalty/.test(c)) {
+          policy.money.ignoreKindPenalty = true;
+          return;
+        }
+        if (/cold pitch gets no floor/.test(c)) {
+          policy.money.coldPitchFloor = false;
+          return;
+        }
+        if (/paid receipt gets no floor/.test(c)) {
+          policy.money.paidReceiptFloor = false;
+          return;
+        }
+        if (/always in the brief/.test(c)) {
+          policy.money.alwaysInBrief = true;
+          return;
+        }
+        return fail(n, text);
+      }
+      case "filing": {
+        // The guards. They always win and live in code; INBOX.md states them so the file tells the whole truth.
+        if (/^never file\b/.test(c)) {
+          if (FILING_GUARDS.some((re) => re.test(c))) return;
+          return fail(n, text);
+        }
+        if (!/^file\b/.test(c)) return fail(n, text);
+        if (/cold pitch/.test(c)) {
+          const v = num(c);
+          if (v === null || v < 0 || v > 1) return fail(n, text);
+          if (/never wrote to|never met|stranger|unknown sender/.test(c)) policy.filing.coldPitchUnknown = v;
+          else policy.filing.coldPitch = v;
+          return;
+        }
+        if (/automated mail/.test(c)) {
+          policy.filing.automated = true;
+          return;
+        }
+        if (/thank you|thanks/.test(c)) {
+          policy.filing.closedThanks = true;
+          return;
+        }
+        if (/resolved/.test(c)) {
+          policy.filing.resolvedFyi = true;
+          return;
+        }
+        if (/calendar invitation/.test(c)) {
+          policy.filing.inviteOnCalendar = true;
           return;
         }
         return fail(n, text);
@@ -395,8 +524,14 @@ function isColdOutreach(input: DecideInput): boolean {
  * get the Check badge with the reason in words. Only the lines that moved the
  * thread count: needs-reply, the goal, and an injection signal just under
  * quarantine.
+ *
+ * `laneConfirmed`: the user moved the thread to its lane by hand. That move
+ * is their own answer to what Check asks ("is this where it belongs, and
+ * may Remail act on it?"), and a moved thread is never filed, so the reasons
+ * that rest on the lane, a reply or a filing are not raised again: only the
+ * injection signal is, since no move says anything about that.
  */
-function borderline(input: DecideInput, t: Thresholds, lane: Lane, goal: { id: string; p: number } | null): string | null {
+function borderline(input: DecideInput, t: Thresholds, lane: Lane, goal: { id: string; p: number } | null, moneyBand: boolean, laneConfirmed = false): string | null {
   const a = input.answers;
   if (!a || t.checkBand <= 0) return null;
   const near = (p: number, line: number) => Math.abs(p - line) < t.checkBand;
@@ -404,13 +539,21 @@ function borderline(input: DecideInput, t: Thresholds, lane: Lane, goal: { id: s
   const signals = [a.screen.agentAddressed, a.screen.override, a.screen.actionRequest, a.screen.hidden ?? 0, a.screen.inviteSpam ?? 0];
   const top = Math.max(...signals);
   if (top < t.quarantine && top >= t.quarantine - t.checkBand) reasons.push(`an injection signal at ${pct(top)}, just under the ${pct(t.quarantine)} quarantine line`);
+  if (laneConfirmed) return reasons.length ? `Borderline: ${reasons.join("; ")}` : null;
   if (lane !== "screener" && near(a.needsReply, t.needsReply)) reasons.push(`needs a reply at ${pct(a.needsReply)}, close to the ${pct(t.needsReply)} line`);
   if (goal && (lane === "goals" || lane === "reply" || lane === "other") && near(goal.p, t.goal)) {
     const title = input.goals.find((g) => g.id === goal.id)?.title ?? "a goal";
     reasons.push(`"${title}" at ${pct(goal.p)}, close to the ${pct(t.goal)} line`);
   }
+  // Money decides whether a thread can ever be filed for you, so a near miss is yours to confirm.
+  if (moneyBand && a.moneyOrSignature !== null && near(a.moneyOrSignature, t.moneyOrSignature)) {
+    reasons.push(`money or a signature at ${pct(a.moneyOrSignature)}, close to the ${pct(t.moneyOrSignature)} line`);
+  }
   return reasons.length ? `Borderline: ${reasons.join("; ")}` : null;
 }
+
+/** The rule note on mail that pushed. The UI's why line reads it; keep the wording in step with `ui/src/lib/why.ts`. */
+export const PRESSURE_NOTE = "the sender's own urgency counts for nothing";
 
 interface Eval { pass: boolean; confidence: number }
 
@@ -485,9 +628,123 @@ function bestDescriptionVip(input: DecideInput): { id: string; p: number } | nul
   return best;
 }
 
-export function decide(policyIn: Policy, input: DecideInput): Decision {
+/**
+ * Why Remail may file this thread, or null. Rules first (INBOX.md "Filing", in
+ * order), then the guards, which always win. `shaky` is set when the judgment
+ * the rule rests on is too uncertain to act on.
+ */
+function fileReason(
+  policy: CompiledPolicy,
+  input: DecideInput,
+  t: Thresholds,
+  d: { money: boolean; check: boolean; needsReply: boolean; vipId: string | null; screen: "pass" | "strip" | "quarantine" },
+): { reason: string; shaky?: string } | null {
+  const a = input.answers;
+  const { facts } = input;
+  if (!a) return null;
+  const f = policy.filing;
+  const near = (p: number, line: number) => t.checkBand > 0 && Math.abs(p - line) < t.checkBand;
+  const unsure = (conf: number) => conf < t.check;
+
+  let hit: { reason: string; shaky?: string } | null = null;
+  let strangerPitch = false;
+  const pitch = a.kind.choice === "cold_pitch" ? a.kind.confidence : 0;
+  if (f.inviteOnCalendar && facts.inviteOnCalendar) {
+    hit = { reason: "A calendar invitation that is already on your calendar" };
+  } else if (f.coldPitch !== null && pitch >= f.coldPitch && d.vipId === null && !facts.team) {
+    hit = { reason: facts.firstTimeSender ? "A cold pitch from someone you never wrote to or met" : "A cold pitch" };
+    strangerPitch = facts.firstTimeSender;
+  } else if (f.coldPitchUnknown !== null && pitch >= f.coldPitchUnknown && facts.firstTimeSender && d.vipId === null) {
+    // Not a VIP either: someone matched by a VIP description, or writing on a thread a VIP is on, is no stranger.
+    hit = { reason: "A cold pitch from someone you never wrote to or met", shaky: unsure(pitch) ? `cold pitch at ${pct(pitch)} confidence, under the ${pct(t.check)} line` : undefined };
+    strangerPitch = true;
+  } else if (f.automated && a.automated !== null && a.automated >= t.automated) {
+    hit = { reason: "Automated mail, not about money", shaky: near(a.automated, t.automated) ? `automated at ${pct(a.automated)}, close to the ${pct(t.automated)} line` : undefined };
+  } else if (f.closedThanks && a.threadState?.choice === "closed_thanks") {
+    hit = { reason: "The thread closed with a thank you", shaky: unsure(a.threadState.confidence) ? `"closed with a thank you" at ${pct(a.threadState.confidence)} confidence, under the ${pct(t.check)} line` : undefined };
+  } else if (f.resolvedFyi && a.threadState?.choice === "resolved_fyi" && !d.needsReply) {
+    hit = { reason: "Resolved, and nothing is needed from you", shaky: unsure(a.threadState.confidence) ? `"resolved" at ${pct(a.threadState.confidence)} confidence, under the ${pct(t.check)} line` : undefined };
+  }
+  if (!hit) return null;
+
+  // Guards that always win. None of them can be switched off in INBOX.md.
+  if (d.money) return null;                              // money, a signature or a legal deadline
+  if (input.flags?.pinned) return null;                  // pinned
+  if (d.check) return null;                              // a Check row: you confirm first
+  // A reply is owed, or the ball is with you. One exception: a stranger's cold pitch. Every pitch asks for a
+  // reply, so Jev puts the ball with you; code knows you never wrote to or met them, and a pitch owes nothing.
+  if (!strangerPitch && (d.needsReply || a.ball.choice === "me")) return null;
+  if (facts.team) return null;                           // a teammate always gets an outcome from a person
+  if (d.screen !== "pass") return null;                  // quarantined or stripped: it stays visible
+  if (a.ball.choice === "them") return null;             // they owe the next move: keep it so you can chase
+  if (facts.calendarInvite && !facts.inviteOnCalendar) return null; // an invitation you have not answered: filing it would hide the question
+  if (a.urgency.score >= 2) return null;                 // today or sooner
+  if (input.flags?.keepOpen || input.flags?.manualLane) return null; // you moved it or kept it open
+  if (input.senderNeverFile) return null;                // you asked Remail never to file this sender's mail
+  if (facts.meSentLast) return null;                     // you wrote last: the follow-up timer owns it
+  return hit;
+}
+
+/**
+ * Whether flagged money is still open: something is owed, unsigned or waiting on the user's decision. Not
+ * when the latest message settled it (a resolved FYI, which is what a paid receipt or a "completed" notice
+ * is, or a closing thank you), and not when the user wrote last and promised nothing, since the next move
+ * is someone else's, and not for a cold pitch that names a price: a stranger's offer is owed nothing. The
+ * guard (`money`: never filed, the floor) does not change; this only decides what a person is shown. A
+ * matter that closed the thread is known later and is applied by `moneyStillOpen`.
+ */
+export function moneyIsOpen(d: { money: boolean; threadPhase: string | null; meSentLast: boolean; promised: boolean; coldPitch?: boolean; pushed?: boolean }): boolean {
+  if (!d.money) return false;
+  // A stranger pressing a bill or a deadline on you ("final notice", "expires today") is not money you owe.
+  if (d.pushed) return false;
+  if (d.threadPhase === "resolved_fyi" || d.threadPhase === "closed_thanks") return false;
+  if (d.meSentLast && !d.promised) return false;
+  if (d.coldPitch) return false;
+  return true;
+}
+
+/**
+ * `InboxRow.moneyOpen`, from a stored thread state: the decision's own answer, and the thread is not done
+ * and has not been closed by its matter (its own receipt or signed notice arrived). A close Remail holds back
+ * because the receipt came from a different sender is not proof the money is settled, so that one stays open.
+ */
+export function moneyStillOpen(state: { moneyOpen: boolean; done: boolean; matterClose: string | null; matterHold: string | null }): boolean {
+  if (!state.moneyOpen || state.done) return false;
+  if (state.matterClose && !/different sender/.test(state.matterHold ?? "")) return false;
+  return true;
+}
+
+/**
+ * Your order wins: a sender cannot promote their own mail. `pressured` is mail
+ * that pushes ("urgent", "reply today", "mark this urgent", a priority flag;
+ * `facts.pressure`, found by code). `strangerPush` is pressure from someone
+ * none of your own signals vouch for: a first-time sender who is not a VIP by
+ * address or domain, not on your team, has no sender rule, and that you have
+ * not moved or pinned. See docs/ORDER.md.
+ */
+export function pressureOf(input: DecideInput): { pressured: boolean; strangerPush: boolean } {
+  const { facts } = input;
+  const pressured = (facts.pressure?.length ?? 0) > 0;
+  const vouched = facts.vipId !== null || facts.team || Boolean(input.senderLane) || Boolean(input.flags?.manualLane) || Boolean(input.flags?.pinned);
+  return { pressured, strangerPush: pressured && facts.firstTimeSender && !vouched };
+}
+
+/**
+ * The claims a pushing stranger's words could have swayed, set to nothing: no
+ * goal, no VIP by description. Whether a reply is owed stands (Jev reads the
+ * mail with the pressure words taken out, and a real question from a stranger
+ * is still a question), but `decide` gives it no points and no draft until you
+ * let them in, and withholds a money floor and boost.
+ */
+function discountPush(answers: NonNullable<DecideInput["answers"]>): NonNullable<DecideInput["answers"]> {
+  return { ...answers, goal: { choice: "none", confidence: 1, probabilities: { none: 1 } }, vipByDescription: {} };
+}
+
+export function decide(policyIn: Policy, inputIn: DecideInput): Decision {
   const policy = compiled(policyIn);
-  const t = effectiveThresholds(policy, input.thresholds);
+  const t = effectiveThresholds(policy, inputIn.thresholds);
+  const { pressured, strangerPush } = pressureOf(inputIn);
+  const input: DecideInput = strangerPush && inputIn.answers ? { ...inputIn, answers: discountPush(inputIn.answers) } : inputIn;
   const { facts, answers } = input;
   const descVip = bestDescriptionVip(input);
   const vipId = facts.vipId ?? (descVip && descVip.p >= 0.5 ? descVip.id : null);
@@ -496,27 +753,46 @@ export function decide(policyIn: Policy, input: DecideInput): Decision {
   const goal = bestGoal(input);
   const goalId = goal && goal.p >= t.goal ? goal.id : null;
   const coldOutreach = isColdOutreach(input);
-  const needsReply = answers && !coldOutreach ? answers.needsReply >= t.needsReply : false;
+  // When you wrote the newest message, you already replied: nothing is owed and no draft is written.
+  const needsReply = answers && !coldOutreach && !facts.meSentLast ? answers.needsReply >= t.needsReply : false;
   const followUpDays = facts.meSentLast ? (policy.followUp.vipCanOverride && typeof vip?.rules.followUpDays === "number" ? vip.rules.followUpDays : policy.followUp.days) : null;
+
+  const threadPhase = answers?.threadState?.choice ?? null;
+  // Money, a signature or a legal deadline: a hard rule above the lanes.
+  const money = Boolean(answers && answers.moneyOrSignature !== null && answers.moneyOrSignature >= t.moneyOrSignature);
 
   // Screened-out senders go to Other and are never judged.
   if (input.senderStatus === "screened_out") {
-    return { lane: "other", rule: "sender screened out", priority: 0, confidence: 1, check: false, checkReason: null, goalId: null, vipId, needsReply: false, draft: false, followUpDays };
+    const moved = input.flags?.manualLane ?? null;
+    return { lane: moved ?? "other", rule: moved ? `${moved}: you moved it here (the sender is screened out)` : "sender screened out", priority: 0, confidence: 1, check: false, checkReason: null, goalId: null, vipId, needsReply: false, draft: false, followUpDays, money: false, moneyOpen: false, threadPhase, autoFile: null, promised: false };
   }
 
   // Quarantine: an injection signal, or a spam-looking invite, over the line. Other, priority 0, Check on, no draft.
   if (answers) {
     const s = screenOf(answers, t);
     if (s.screen === "quarantine") {
-      return { lane: "other", rule: `quarantined: ${s.reason}`, priority: 0, confidence: 1, check: true, checkReason: `Quarantined: ${s.reason}`, goalId: null, vipId, needsReply: false, draft: false, followUpDays };
+      // A quarantined message gets no floor and no flag: "pay this invoice" is what a phishing mail says.
+      return { lane: "other", rule: `quarantined: ${s.reason}`, priority: 0, confidence: 1, check: true, checkReason: `Quarantined: ${s.reason}`, goalId: null, vipId, needsReply: false, draft: false, followUpDays, money: false, moneyOpen: false, threadPhase, autoFile: null, promised: false };
     }
   }
 
-  // Lanes, first match wins.
+  // Lanes. Your own choice comes first: a thread you moved stays where you put it, then "always in" for
+  // the sender, then INBOX.md's rules, first match wins. (Quarantine, above, still wins over all of them.)
   let lane: Lane = "other";
   let rule = "no lane matched";
   let confidence = answers ? answers.kind.confidence : 1;
-  outer: for (const r of policy.laneRules) {
+  const manual = input.flags?.manualLane ?? null;
+  const pinnedLane = manual ?? input.senderLane ?? null;
+  if (manual) {
+    lane = manual;
+    rule = `${manual}: you moved it here`;
+    confidence = 1;
+  } else if (input.senderLane) {
+    lane = input.senderLane;
+    rule = `${input.senderLane}: you always want mail from this sender here`;
+    confidence = 1;
+  }
+  if (!pinnedLane) outer: for (const r of policy.laneRules) {
     for (const group of r.groups) {
       const evals = group.map((c) => evalCond(c, input, t, descVip));
       if (evals.every((e) => e.pass)) {
@@ -527,46 +803,83 @@ export function decide(policyIn: Policy, input: DecideInput): Decision {
       }
     }
   }
-  if (!answers && lane !== "screener" && lane !== "vip") {
-    rule = "not judged yet";
+  if (!answers && !pinnedLane && lane !== "screener" && lane !== "vip") {
+    rule = "not sorted yet";
     confidence = 0;
   }
 
   // Priority.
+  // A receipt for something already paid is not money at risk: automated mail whose conversation is resolved.
+  // It keeps the flag and is still never filed, but it gets no boost and no floor.
+  const paidReceipt = Boolean(money && !policy.money.paidReceiptFloor && answers && answers.automated !== null && answers.automated >= t.automated && threadPhase === "resolved_fyi");
+  // Money that a pushing stranger claims keeps its flag (never filed for you) but earns no boost and no floor.
+  const moneyCounts = money && !strangerPush;
   let priority = 0;
+  let coldPitch = false;
   if (answers) {
     if (goalId && goal) {
       const weight = input.goals.find((g) => g.id === goalId)?.weight ?? 5;
       priority += weight * goal.p * policy.priority.goalMultiplier;
     }
-    priority += policy.priority.urgency[Math.max(0, Math.min(3, answers.urgency.score))] ?? 0;
-    if (needsReply) priority += policy.priority.needsReply;
+    // Urgency points only for mail that does not push: the sender's "urgent" is not evidence, from anyone.
+    if (!pressured) priority += policy.priority.urgency[Math.max(0, Math.min(3, answers.urgency.score))] ?? 0;
+    if (needsReply && !strangerPush) priority += policy.priority.needsReply;
     const kind = answers.kind.choice;
-    const coldPitch = coldOutreach || kind === "cold_pitch" || (answers.kind.probabilities.cold_pitch ?? 0) >= t.coldPitch;
+    coldPitch = coldOutreach || kind === "cold_pitch" || (answers.kind.probabilities.cold_pitch ?? 0) >= t.coldPitch;
     if (coldPitch && policy.priority.kind.cold_pitch !== undefined) priority += policy.priority.kind.cold_pitch;
-    else if (policy.priority.kind[kind] !== undefined) priority += policy.priority.kind[kind]!;
+    // An invoice is a receipt to Jev; when money is involved the receipt penalty must not sink it.
+    else if (policy.priority.kind[kind] !== undefined && !(moneyCounts && policy.money.ignoreKindPenalty)) priority += policy.priority.kind[kind]!;
+    if (moneyCounts && !paidReceipt) priority += policy.money.boost;
   }
   if (vipTier) priority += policy.priority.tier[vipTier];
   if (facts.meetingSoon) priority += policy.priority.meetingSoon;
   priority = Math.round(Math.max(0, Math.min(100, priority)));
+  // The floor: money mail never ranks below it, whatever lane it is in. A cold pitch that names a price gets none.
+  const floored = moneyCounts && policy.money.floor !== null && !(coldPitch && !policy.money.coldPitchFloor) && !paidReceipt;
+  if (floored) priority = Math.max(priority, Math.min(100, policy.money.floor!));
   if (vip?.rules.alwaysTop) priority = 100;
 
   if (coldOutreach && lane !== "screener") rule = `${rule} (cold pitch from someone you never wrote to or met)`;
   if (facts.meetingSoon && policy.priority.meetingSoon) rule = `${rule} (you meet them within 48 hours)`;
+  if (money) rule = `${rule} (money or a signature: never filed for you${floored ? `, priority at least ${policy.money.floor}` : paidReceipt ? "; a receipt for something already settled, so no priority floor" : strangerPush ? "; a sender you do not know pushed it, so no priority floor" : ""})`;
+  if (pressured) rule = `${rule} (${PRESSURE_NOTE})`;
+  if (answers && facts.meSentLast) rule = `${rule} (you wrote last, so nothing is owed)`;
+  if (input.senderNeverFile) rule = `${rule} (never filed for you: you asked Remail to keep mail from this sender)`;
 
+  // A thread the user moved is in the lane they chose (confidence 1 above), so it is never shaky, and the
+  // band keeps only what a move cannot answer: an injection signal just under the quarantine line.
   const shaky = answers ? confidence < t.check : false;
-  const band = borderline(input, t, lane, goal);
-  const check = shaky || band !== null;
+  const band = borderline(input, t, lane, goal, policy.check.moneyBand, manual !== null);
+  let check = shaky || band !== null;
   // The borderline reason names the number and its line, so it wins when both apply.
-  const checkReason = band ?? (shaky ? `Jev was unsure: ${pct(confidence)} confidence, under the ${pct(t.check)} line` : null);
+  let checkReason = band ?? (shaky ? `Remail was not sure about this one: ${pct(confidence)} sure, and it wants ${pct(t.check)}` : null);
+
+  // Filing. A rule may match, a guard may hold it back, and a match that rests on a shaky
+  // judgment becomes a Check row instead: Remail asks, it does not file.
+  const screen = answers ? screenOf(answers, t).screen : "pass";
+  // Filing reads the answers as Jev gave them: a pushing mail may be kept that would otherwise be filed, never the reverse.
+  const filing = fileReason(policy, inputIn, t, { money, check, needsReply, vipId, screen });
+  let autoFile: Decision["autoFile"] = null;
+  if (filing?.shaky) {
+    check = true;
+    const held = `${filing.shaky}, so Remail left it for you instead of filing it`;
+    checkReason = checkReason ? `${checkReason}; ${held}` : `Borderline: ${held}`;
+  } else if (filing) {
+    autoFile = { reason: filing.reason };
+  }
   const draft = Boolean(
     answers &&
       policy.drafts.whenNeedsReply &&
       needsReply &&
+      // A stranger who pushed gets no draft until you let them in: their words cannot buy your time.
+      !strangerPush &&
       !(policy.drafts.respectNeverDraft && vip?.rules.neverDraft),
   );
 
-  return { lane, rule, priority, confidence, check, checkReason, goalId, vipId, needsReply, draft, followUpDays };
+  // "You promised": Jev saw an open promise of yours, and the latest message did not close the conversation.
+  const promised = Boolean(answers && answers.commitment >= t.commitment && threadPhase !== "closed_thanks" && threadPhase !== "resolved_fyi");
+
+  return { lane, rule, priority, confidence, check, checkReason, goalId, vipId, needsReply, draft, followUpDays, money, moneyOpen: moneyIsOpen({ money, threadPhase, meSentLast: facts.meSentLast, promised, coldPitch, pushed: strangerPush }), threadPhase, autoFile, promised };
 }
 
 export const policy: PolicyLayer = { compileInbox, loadPolicy, decide };

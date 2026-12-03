@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
+import { activity } from "./activity.js";
 import type { ApiCalendar, ApiEvent, ApiInvite, EventPatchInput, EventResponse, FreeBusyResponse, RsvpAction } from "./api-types.js";
 import { createZoomMeeting, linkBlock, meetingUrlIn, providerOf, available as conferencingAvailable } from "./conferencing.js";
 import type { Attendee } from "./types.js";
@@ -200,7 +201,7 @@ async function syncCalendarSample(ctx: Ctx): Promise<{ calendars: number; events
       .onConflictDoUpdate({
         target: eventsTable.id,
         set: { title: e.title, start: new Date(e.start), end: new Date(e.end), status: e.status, attendees: e.attendees, myResponse: e.myResponse, movedFrom, updated: new Date() },
-        setWhere: isNull(eventsTable.editedAt), // an event the user changed in Rill is theirs now
+        setWhere: isNull(eventsTable.editedAt), // an event the user changed in Remail is theirs now
       });
     if (existing.length === 0) evCount++;
     if (fe.threadId) {
@@ -399,7 +400,8 @@ async function sampleRsvpLedger(ctx: Ctx, cal: CalendarRow, e: EventRow, action:
     path: CALENDAR_ACTIONS.eventsPatch.path,
     pathParams: { calendarId: cal.providerId, eventId: e.providerId },
     body: { attendees: e.attendees.map((a) => ({ email: a.email, self: a.self, organizer: a.organizer, responseStatus: a.email.toLowerCase() === selfEmail ? action.response : a.response })) },
-    summary: `RSVP ${action.response} to ${e.title}`,
+    summary: activity.rsvp(action.response, e.title),
+    refs: { calendarId: cal.id, eventId: e.id },
     fixture: () => undefined,
     pick: () => undefined,
   });
@@ -449,7 +451,7 @@ export async function calendarReceiptDemo(ctx: Ctx): Promise<import("./api-types
     .orderBy(desc(eventsTable.start))
     .limit(1);
   if (!row) return null;
-  return getCalendarProvider(ctx.mailbox.calendarProvider).attemptDelete(ctx, row.calendar.providerId, row.event.providerId, "Rill never deletes a meeting from your calendar");
+  return getCalendarProvider(ctx.mailbox.calendarProvider).attemptDelete(ctx, row.calendar.providerId, row.event.providerId, "Remail never deletes a meeting from your calendar");
 }
 
 export const calendar: CalendarLayer = {

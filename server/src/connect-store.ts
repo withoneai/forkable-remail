@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 // macOS: the login Keychain, through /usr/bin/security. The value goes in on
 // stdin (`security -i`), never on a command line another process could read,
 // base64 encoded so no quoting can break it. Elsewhere, or when the Keychain
-// refuses: RILL_HOME/connect.env, mode 0600. An index (RILL_HOME/connect.json,
+// refuses: REMAIL_HOME/connect.env, mode 0600. An index (REMAIL_HOME/connect.json,
 // also 0600) keeps names, where each is stored, when it changed and its last
 // four characters. Never the value.
 
@@ -65,15 +65,15 @@ function readEnvFile(path: string): Record<string, string> {
 
 export class ConnectStore {
   readonly preferred: StoredWhere;
-  private readonly service = "rill.connect";
+  private readonly service = "remail.connect";
   private readonly account: (name: ConnectName) => string;
   private readonly indexPath: string;
   private readonly filePath: string;
 
   constructor(home: string, private readonly security: SecurityRunner = runSecurity) {
-    const forced = process.env.RILL_SECRETS;
+    const forced = process.env.REMAIL_SECRETS;
     this.preferred = forced === "file" ? "file" : forced === "keychain" ? "keychain" : process.platform === "darwin" && existsSync("/usr/bin/security") ? "keychain" : "file";
-    // Two RILL_HOMEs on one machine keep two Connect apps apart.
+    // Two REMAIL_HOMEs on one machine keep two Connect apps apart.
     const homeId = createHash("sha1").update(home).digest("hex").slice(0, 10);
     this.account = (name) => `${homeId}/${name}`;
     this.indexPath = join(home, "connect.json");
@@ -135,6 +135,40 @@ export class ConnectStore {
     writePrivate(this.indexPath, `${JSON.stringify(idx, null, 2)}\n`);
   }
 
+  /**
+   * Remail was called Rill. A machine that set up Connect under the old name keeps it: when
+   * this store is empty and the default old home (~/.rill) has values, copy them over once.
+   * Values move Keychain to Keychain (or file to file) and are never printed.
+   */
+  async adoptLegacy(legacyHome: string): Promise<ConnectName[]> {
+    if (Object.keys(this.readIndex().values).length) return [];
+    let old: IndexFile;
+    try {
+      old = JSON.parse(readFileSync(join(legacyHome, "connect.json"), "utf8")) as IndexFile;
+    } catch {
+      return [];
+    }
+    if (old?.version !== 1 || !old.values) return [];
+    const homeId = createHash("sha1").update(legacyHome).digest("hex").slice(0, 10);
+    const file = readEnvFile(join(legacyHome, "connect.env"));
+    const found: Partial<Record<ConnectName, string>> = {};
+    for (const [name, e] of Object.entries(old.values) as [ConnectName, StoredEntry][]) {
+      let v: string | null | undefined = file[name];
+      if (e.where === "keychain") {
+        try {
+          const r = await this.security(["find-generic-password", "-s", "rill.connect", "-a", `${homeId}/${name}`, "-w"]);
+          const raw = r.code === 0 ? r.stdout.replace(/\n$/, "") : "";
+          v = raw.startsWith("b64:") ? Buffer.from(raw.slice(4), "base64").toString("utf8") : raw || null;
+        } catch {
+          v = null;
+        }
+      }
+      if (v) found[name] = v;
+    }
+    if (Object.keys(found).length) await this.set(found);
+    return Object.keys(found) as ConnectName[];
+  }
+
   private writeFile(file: Record<string, string>): void {
     const lines = Object.entries(file).map(([n, v]) => `${n}=${Buffer.from(v, "utf8").toString("base64")}`);
     if (lines.length) writePrivate(this.filePath, `${lines.join("\n")}\n`);
@@ -145,7 +179,7 @@ export class ConnectStore {
 
   private async keychainSet(name: ConnectName, value: string): Promise<boolean> {
     const b64 = Buffer.from(value, "utf8").toString("base64");
-    const cmd = `add-generic-password -U -s "${this.service}" -a "${this.account(name)}" -l "Rill: ${name}" -j "Set in Rill's Connect setup." -w "b64:${b64}"\n`;
+    const cmd = `add-generic-password -U -s "${this.service}" -a "${this.account(name)}" -l "Remail: ${name}" -j "Set in Remail's Connect setup." -w "b64:${b64}"\n`;
     try {
       const r = await this.security(["-i"], cmd);
       if (r.code !== 0) return false;

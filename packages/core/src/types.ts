@@ -40,6 +40,10 @@ export type Kind = (typeof KINDS)[number];
 export const BALLS = ["me", "them", "third_party", "nobody"] as const;
 export type Ball = (typeof BALLS)[number];
 
+/** Where a conversation stands after its latest message (Jev's `thread_state` question). */
+export const THREAD_PHASES = ["open_question", "commitment_pending", "resolved_fyi", "closed_thanks"] as const;
+export type ThreadPhase = (typeof THREAD_PHASES)[number];
+
 export type Screen = "pass" | "strip" | "quarantine";
 
 export type VipTier = "inner" | "key" | "team";
@@ -77,8 +81,18 @@ export interface JevAnswers {
   urgency: { score: number; confidence: number }; // 0..3
   vipByDescription: Record<string, number>;      // vip id -> probability
   commitment: number;
+  /** System, list or bulk mail rather than a person writing to you. Null when the question was not asked (older recordings). */
+  automated: number | null;
+  /** Money moving or at risk, a signature or approval, or a legal deadline. Null when not asked. */
+  moneyOrSignature: number | null;
+  /** Where the conversation stands after this message. Null when not asked. */
+  threadState: { choice: ThreadPhase; confidence: number; probabilities: Record<string, number> } | null;
+  /** The sender asks the recipient to decide (yes or no, accept or decline, pick between options). Null when not asked. */
+  decision?: number | null;
   model: string;
   inputTokens: number;
+  /** question -> model, for answers that did not come from `model` (the sample inbox's hand labels, "sample-label"). */
+  sources?: Record<string, string>;
 }
 
 /** Hard facts code knows without judgment. */
@@ -95,6 +109,13 @@ export interface Facts {
   messageCount: number;
   /** A calendar event with this sender starts in the next 48 hours. */
   meetingSoon: boolean;
+  /** This is a calendar invitation whose event is synced, not cancelled, and already answered by the user (or organized by them). */
+  inviteOnCalendar: boolean;
+  /**
+   * Pressure the sender put in the mail ("urgent", "reply today", "mark this urgent", a priority flag), as short
+   * labels from `detectPressure`. Never raises a thread: see docs/ORDER.md. Absent on facts made before it existed.
+   */
+  pressure?: string[];
 }
 
 /** What the policy decides for a thread. */
@@ -111,7 +132,30 @@ export interface Decision {
   needsReply: boolean;
   draft: boolean;          // should a draft be written
   followUpDays: number | null;
+  /** Money, a signature or a legal deadline: never filed automatically, priority floor. The guard; it stays on a paid receipt too. */
+  money: boolean;
+  /**
+   * The money is still open: something is owed, unsigned or waiting on the user's decision. `money`, and
+   * not settled by the latest message (a resolved FYI such as a paid receipt, or a closing thank you), and
+   * not a thread where the user wrote last and promised nothing. This is what a person is shown (the row
+   * chip, the brief's "Money and signatures"); `money` is what Remail acts on.
+   */
+  moneyOpen: boolean;
+  /** Where the conversation stands after the judged message, when Jev (or a label) said. */
+  threadPhase: ThreadPhase | null;
+  /**
+   * Set when a filing rule in INBOX.md matches and no guard holds the thread
+   * back: Remail may file it, for this reason in words. Whether it does is the
+   * mailbox's auto-filing setting (off, suggest, on); the policy only says why.
+   */
+  autoFile: { reason: string } | null;
+  /** The user promised something on this thread that still looks open (commitment at or over its line, and the latest message did not close the thread). */
+  promised: boolean;
 }
+
+/** The auto-filing setting. off: never. suggest: list what Remail would file, file nothing. on: file, record who and why, keep it undoable. */
+export const AUTO_FILE_MODES = ["off", "suggest", "on"] as const;
+export type AutoFileMode = (typeof AUTO_FILE_MODES)[number];
 
 export interface Thresholds {
   quarantine: number;  // 0.7
@@ -121,6 +165,9 @@ export interface Thresholds {
   check: number;       // 0.6: below this the Check badge shows
   coldPitch: number;   // 0.7
   checkBand: number;   // 0.15: a probability this close to its line gets the Check badge
+  automated: number;   // 0.5: at or above this the mail is system, list or bulk mail
+  moneyOrSignature: number; // 0.5: at or above this the mail involves money, a signature or a legal deadline
+  commitment: number;  // 0.6: at or above this the user promised something that is still open
 }
 
 export const DEFAULT_THRESHOLDS: Thresholds = {
@@ -131,7 +178,82 @@ export const DEFAULT_THRESHOLDS: Thresholds = {
   check: 0.6,
   coldPitch: 0.7,
   checkBand: 0.15,
+  automated: 0.5,
+  moneyOrSignature: 0.5,
+  commitment: 0.6,
 };
+
+// ---- Notifications ---------------------------------------------------------------
+
+/**
+ * How a brief and an urgent VIP message reach the user. `brief`: an event on
+ * the mailbox's stream when a brief is written, so an open tab can show a
+ * browser notification. `urgentVip`: an `urgent` event when a VIP needs an
+ * answer today or sooner, or a VIP whose rule says notify writes. `desktop`:
+ * also a macOS notification, when Remail runs on the user's machine.
+ * `emailBrief`: also email the brief, to the mailbox's own address only.
+ */
+export interface NotifySettings { brief: boolean; urgentVip: boolean; desktop: boolean; emailBrief: boolean }
+/** In-app only: nothing leaves the app and nothing pops up on the desktop until the user turns it on. */
+export const DEFAULT_NOTIFY: NotifySettings = { brief: true, urgentVip: true, desktop: false, emailBrief: false };
+
+// ---- Voice: how the user writes ------------------------------------------------
+
+/** Fewer own sent messages than this and drafts use neutral defaults instead of a learned voice. */
+export const VOICE_MIN_SAMPLES = 5;
+/** At most this many of the user's own sent messages are sampled to learn the voice. */
+export const VOICE_MAX_SAMPLES = 30;
+/** A voice line sits in the draft's system prompt, so it is short: this many characters, and at most VOICE_MAX_LINES lines. */
+export const VOICE_LINE_MAX = 140;
+export const VOICE_MAX_LINES = 6;
+
+/** Where a greeting or a sign-off sits: nothing, the name alone, a word alone ("Thanks,"), or a word and a name ("Hi Priya,"). */
+export type VoiceOpening = "none" | "name" | "word" | "word_and_name";
+
+/** Facts counted in code from the user's own sent messages. Numbers only: no text of any email is kept. */
+export interface VoiceStats {
+  sampleSize: number;
+  /** Words per message: the median, and the 10th and 90th percentile as the usual range. */
+  words: { median: number; low: number; high: number };
+  /** Median words per sentence. */
+  sentenceWords: number;
+  /** The most common way a message opens, the word used when there is one ("Hi"), and the share of messages that open that way (0..1). */
+  greeting: { style: VoiceOpening; word: string | null; share: number };
+  /** The most common way a message ends, the word used when there is one ("Thanks"), and its share (0..1). */
+  signoff: { style: VoiceOpening; word: string | null; share: number };
+  /** Share of messages with at least one contraction ("I'll", "don't"), 0..1. */
+  contractions: number;
+  /** Share of messages with an emoji, 0..1. */
+  emoji: number;
+  /** Share of messages that address the reader by first name, 0..1. */
+  firstNames: number;
+}
+
+/**
+ * The per-mailbox style profile the draft prompt uses in place of fixed
+ * rules. `lines` are four to six plain sentences ("Short replies, usually two
+ * to four sentences"). `stats` are the code-counted facts behind them, null
+ * when nothing was learned. `edited` is true once the user changed the lines
+ * (a relearn replaces them and clears it). Never holds an email.
+ */
+export interface VoiceProfile {
+  lines: string[];
+  stats: VoiceStats | null;
+  sampleSize: number;
+  learnedAt: string | null;
+  edited: boolean;
+}
+
+/** A file attached to a message. `id` is Remail's own short id within the message ("a1"); the bytes are fetched on demand, never stored. */
+export interface MailAttachment {
+  id: string;
+  filename: string;
+  mimeType: string;
+  /** Bytes. */
+  size: number;
+  /** The provider's id for the download call. Gmail's changes between reads, so it is refreshed on every sync. Never sent to the browser. */
+  providerId: string;
+}
 
 /** A normalized email message, the unit Jev judges. */
 export interface Mail {
@@ -149,6 +271,11 @@ export interface Mail {
   labelIds: string[];
   isFromMe: boolean;
   messageIdHeader?: string;
+  /** Files attached to the message (not inline images). Absent or empty when there are none. */
+  attachments?: MailAttachment[];
+  /** The List-Unsubscribe and List-Unsubscribe-Post headers, when the provider returned headers. */
+  listUnsubscribe?: string;
+  listUnsubscribePost?: string;
 }
 
 export interface ThreadRecord {
@@ -180,6 +307,10 @@ export interface ChatCitation {
   threadId: string;
   subject: string;
   quote: string;
+  /** Who the thread is with: the last sender who is not the user (their name, else their address). Empty when unknown. */
+  from: string;
+  /** When the thread's last message arrived, ISO. Empty when unknown. */
+  lastMessageAt: string;
 }
 
 /** Stored alongside a chat message: the assistant's structured reply. */
@@ -191,10 +322,11 @@ export interface ChatBlocks {
 export const GMAIL_SCOPES = [
   { action: "gmail.get-profile", level: "read", why: "Know which address is yours, so your own mail reads as yours" },
   { action: "gmail.get-threads", level: "read", why: "See new mail to triage it" },
-  { action: "gmail.get-thread", level: "read", why: "Read a conversation for summaries and Jev" },
-  { action: "gmail.list-labels", level: "read", why: "Find the Rill labels in your mailbox" },
-  { action: "gmail.create-label", level: "write", why: "Create the Rill lane labels once" },
-  { action: "gmail.modify-thread-labels", level: "write", why: "Apply lanes as labels, mark done" },
+  { action: "gmail.get-thread", level: "read", why: "Read a conversation to summarize it and sort it" },
+  { action: "gmail.get-attachment", level: "read", why: "Download a file attached to an email, only when you open it" },
+  { action: "gmail.list-labels", level: "read", why: "Find the Remail labels in your mailbox" },
+  { action: "gmail.create-label", level: "write", why: "Create the Remail lane labels once" },
+  { action: "gmail.modify-thread-labels", level: "write", why: "Apply lanes as labels, archive a thread when it is done or filed, put it back on undo" },
   { action: "gmail.create-draft", level: "write", why: "Save drafts to your Gmail Drafts" },
   { action: "gmail.send-email", level: "write", why: "Sends only when you press Send. The AI has no way to send" },
   { action: "gmail.delete-message", level: "write", why: "Not needed, so not asked for", granted: false },
@@ -218,7 +350,9 @@ export const OUTLOOK_MAIL_SCOPES = [
   { action: "outlook.get-profile", level: "read", why: "Know which address is yours, so your own mail reads as yours" },
   { action: "outlook.list-messages", level: "read", why: "See new mail and read conversations to triage them" },
   { action: "outlook.list-folder-messages", level: "read", why: "Read Sent Items once, so people you write to skip the screener" },
-  { action: "outlook.update-message", level: "write", why: "Apply lanes as Outlook categories" },
+  { action: "outlook.get-attachment", level: "read", why: "Download a file attached to an email, only when you open it" },
+  { action: "outlook.update-message", level: "write", why: "Apply lanes as Outlook categories, mark a message read when it is done" },
+  { action: "outlook.move-message", level: "write", why: "Move a conversation to Archive when it is done or filed, and back to the Inbox on undo" },
   { action: "outlook.create-message", level: "write", why: "Save a new message to your Outlook Drafts" },
   { action: "outlook.create-reply", level: "write", why: "Save a reply to your Outlook Drafts" },
   { action: "outlook.reply", level: "write", why: "Sends only when you press Send. The AI has no way to send" },
@@ -259,7 +393,7 @@ export interface Attendee {
   response: RsvpResponse;
 }
 
-/** Rill's own calendar event shape. Every provider mapper produces this. */
+/** Remail's own calendar event shape. Every provider mapper produces this. */
 export interface CalendarEvent {
   id: string;             // provider event id (googleId / outlook id)
   iCalUID: string | null;

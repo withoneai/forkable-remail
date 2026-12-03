@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark" | "system";
-const KEY = "rill.theme";
+const KEY = "remail.theme";
 const listeners = new Set<() => void>();
 
 function read(): Theme {

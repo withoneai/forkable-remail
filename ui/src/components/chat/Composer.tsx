@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Square } from "lucide-react";
-import type { EngineOption, EnginesResponse } from "@rill/core/api-types";
+import type { EngineOption, EnginesResponse } from "@remail/core/api-types";
 import { cn } from "@/lib/utils";
-import { AgentPicker, ModelPicker, type EngineChoice } from "./ModelPicker";
+import { Link } from "react-router-dom";
+import { effectiveEngine, type EngineChoice } from "./ModelPicker";
+
+/** The quiet line under Ask: what answers, in words. */
+function askEngineLabel(value: EngineChoice | null, options: EngineOption[], current: EnginesResponse["current"] | null): string {
+  const o = effectiveEngine(value, options, current);
+  return o ? `Answers by ${o.name}. Change in Settings` : "Change the model in Settings";
+}
 
 const SLASH_COMMANDS: { name: string; hint: string; template: string }[] = [
   { name: "summarize", hint: "Summarize the open thread", template: "Summarize this thread." },
@@ -12,7 +19,8 @@ const SLASH_COMMANDS: { name: string; hint: string; template: string }[] = [
   { name: "brief", hint: "This morning's brief", template: "Give me this morning's brief in a few sentences." },
 ];
 
-const MAX_HEIGHT = 168; // ~8 lines of 13px/20px text plus padding
+/** ~8 lines of body text. In rem so the Size setting grows it with the text. */
+const MAX_HEIGHT_REM = 10.5;
 
 export function Composer({
   value, onChange, onSubmit, canSend, isStreaming, onStop,
@@ -42,7 +50,8 @@ export function Composer({
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(MAX_HEIGHT, el.scrollHeight)}px`;
+    const max = MAX_HEIGHT_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+    el.style.height = `${Math.min(max, el.scrollHeight)}px`;
   }, [value]);
 
   const slashQuery = /^\/([a-z]*)$/i.exec(value)?.[1] ?? null;
@@ -93,10 +102,10 @@ export function Composer({
           ref={ref}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="Ask about your inbox, or try /summarize, /clean, /search…"
+          placeholder="Ask, or type / for commands"
           aria-label="Message the assistant"
           rows={1}
-          className="max-h-[168px] min-h-[20px] w-full resize-none bg-transparent text-13 outline-none placeholder:text-muted-foreground/60"
+          className="max-h-[10.5rem] min-h-5 w-full resize-none bg-transparent text-13 outline-none placeholder:text-muted-foreground"
           onKeyDown={(e) => {
             if (showSlash) {
               if (e.key === "ArrowDown") { e.preventDefault(); setSlashSel((s) => (s + 1) % matches.length); return; }
@@ -113,13 +122,12 @@ export function Composer({
           }}
         />
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-0.5">
-            <AgentPicker value={engineValue} onChange={onEngineChange} options={engineOptions} current={enginesCurrent} />
-            <span className="text-11 text-muted-foreground/50" aria-hidden>·</span>
-            <ModelPicker value={engineValue} onChange={onEngineChange} options={engineOptions} current={enginesCurrent} />
-          </div>
+          {/* Which model answers lives in Settings, Writing: a first-time person should not have to choose. */}
+          <Link to="/settings/writing#ask" data-ask-engine-link className="min-w-0 truncate text-11 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+            {askEngineLabel(engineValue, engineOptions, enginesCurrent)}
+          </Link>
           {isStreaming ? (
-            <button type="button" onClick={onStop} aria-label="Stop" className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90">
+            <button type="button" onClick={onStop} aria-label="Stop" className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 max-sm:size-9">
               <Square className="size-2.5" fill="currentColor" strokeWidth={0} />
             </button>
           ) : (
@@ -128,16 +136,13 @@ export function Composer({
               onClick={submit}
               disabled={!canSend}
               aria-label="Send"
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-30"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground transition-[filter,opacity] hover:brightness-[1.08] disabled:opacity-30 max-sm:size-9"
             >
               <ArrowUp className="size-3.5" strokeWidth={2} />
             </button>
           )}
         </div>
       </div>
-      <p className="mt-1.5 px-1 text-center text-11 text-muted-foreground/50">
-        Reads your inbox. Proposes, never sends. <span className="font-mono">/</span> for commands.
-      </p>
     </div>
   );
 }

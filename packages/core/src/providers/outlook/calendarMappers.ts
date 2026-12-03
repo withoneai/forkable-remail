@@ -3,7 +3,7 @@ import { htmlToText } from "../../sanitize.js";
 import { wallClockToUtc } from "../../tz.js";
 import type { Attendee, CalendarEvent, CalendarRecord, EventStatus, FreeBusySlot, RsvpResponse } from "../../types.js";
 
-// Pure functions: Microsoft Graph's calendar wire shapes -> Rill's
+// Pure functions: Microsoft Graph's calendar wire shapes -> Remail's
 // CalendarEvent / CalendarRecord / Attendee. Field names are the One catalog's
 // documented responses for List Calendars, calendarView, Create/Update an
 // Event and getSchedule (checked 2026-10-23); fixture-verified by
@@ -60,7 +60,7 @@ export function instantOf(t: GraphDateTimeZone | undefined): string | null {
   return Number.isFinite(d.getTime()) ? d.toISOString() : null;
 }
 
-/** An instant as Graph's dateTimeTimeZone. Rill writes UTC: the instant is exact whatever zone names Graph accepts, and each guest's client shows it in their own zone. */
+/** An instant as Graph's dateTimeTimeZone. Remail writes UTC: the instant is exact whatever zone names Graph accepts, and each guest's client shows it in their own zone. */
 export function graphTime(iso: string): GraphDateTimeZone {
   return { dateTime: new Date(iso).toISOString().replace("Z", "").replace(/\.\d+$/, ""), timeZone: "UTC" };
 }

@@ -1,7 +1,7 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Figma notifies Dana that the October invoice for Acme's three Professional editors is paid, totaling $45.00 on a Visa ending 4417. No action is needed beyond optional PDF download for records.",
+    "summary": "Figma notifies Dana that the {{date:monthStart-1:M}} invoice for Acme's three Professional editors is paid, totaling $45.00 on a Visa ending 4417. No action is needed beyond optional PDF download for records.",
     "ask": null
   },
   "jev": {

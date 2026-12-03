@@ -1,7 +1,7 @@
 {
   "starter": "0.1.0",
-  "forkedFrom": "rill@0.1.0",
-  "name": "rill",
+  "forkedFrom": "remail@0.1.0",
+  "name": "remail",
   "tagline": "Your goals and your VIPs decide what you see first.",
   "sample": "Acme Inc",
   "welcome": "forkable/welcome.mjs"

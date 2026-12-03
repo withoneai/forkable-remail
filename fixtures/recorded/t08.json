@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Grace Lindqvist, a prospective seed investor, says she will invest $150k alongside Northwind if terms hold. Before committing she wants data room access for financials, cap table, design partner agreements, and the signed Northwind term sheet, promising a decision by week's end if docs arrive Wednesday.",
-    "ask": "Grant data room access for financials, cap table, partner agreements, and Northwind term sheet by Wednesday."
+    "ask": "Grant data room access for financials, cap table, partner agreements, and Northwind term sheet by Wednesday.",
+    "gist": "Grace will invest alongside Northwind once she sees the data room."
   },
   "jev": {
     "answers": {

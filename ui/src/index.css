@@ -6,21 +6,30 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --background: oklch(0.99 0.002 80);
-  --foreground: oklch(0.19 0.006 60);
-  --card: oklch(1 0 0);
-  --card-hover: oklch(0.962 0.004 80);
-  --muted: oklch(0.945 0.004 80);
-  --muted-foreground: oklch(0.50 0.008 60);
-  --faint: oklch(0.975 0.003 80);
-  --border: oklch(0.905 0.005 80);
-  --border-strong: oklch(0.82 0.006 80);
-  --accent: oklch(0.48 0.17 258);
-  --accent-foreground: oklch(0.99 0 0);
-  --warning-text: oklch(0.56 0.13 70);
-  --destructive-text: oklch(0.52 0.19 27);
-  --success-text: oklch(0.50 0.13 150);
-  --ring: oklch(0.48 0.17 258);
+  /* The One palette. Stone is the page, Ink is the text, Forest is the one accent.
+     Every other step is a mix of Ink into Stone, so nothing here is a colour of its own
+     (mixed in srgb: between two near-neutrals an oklch mix swings the hue and reads pink).
+     Fonts are not part of this: the app keeps Inter. */
+  --one-stone: #f7f7f2;
+  --one-ink: #0b0c0a;
+  --one-forest: #447d5d;
+  --one-mint: #9be3bf;
+
+  --background: var(--one-stone);
+  --foreground: var(--one-ink);
+  --card: #ffffff;
+  --card-hover: color-mix(in srgb, var(--one-ink) 4%, var(--one-stone));
+  --muted: color-mix(in srgb, var(--one-ink) 6.5%, var(--one-stone));
+  --muted-foreground: color-mix(in srgb, var(--one-ink) 64%, var(--one-stone)); /* 58% measured 4.12:1 on tinted chips; 64% clears AA on every light surface */
+  --faint: color-mix(in srgb, var(--one-ink) 2.5%, var(--one-stone));
+  --border: color-mix(in srgb, var(--one-ink) 10%, var(--one-stone));
+  --border-strong: color-mix(in srgb, var(--one-ink) 20%, var(--one-stone));
+  --accent: var(--one-forest);
+  --accent-foreground: #ffffff;
+  --warning-text: oklch(0.48 0.12 70);
+  --destructive-text: #b42318;
+  --success-text: #0f7a3b;
+  --ring: var(--one-forest);
   --shadow-color: 0 0 0;
   color-scheme: light;
   /* Global UI scale: multiplies the root font-size, so every rem size scales
@@ -29,21 +38,22 @@
 }
 
 .dark {
-  --background: oklch(0.175 0.004 60);
-  --foreground: oklch(0.93 0.004 80);
-  --card: oklch(0.205 0.004 60);
-  --card-hover: oklch(0.25 0.005 60);
-  --muted: oklch(0.245 0.005 60);
-  --muted-foreground: oklch(0.66 0.008 70);
-  --faint: oklch(0.195 0.004 60);
-  --border: oklch(0.275 0.005 60);
-  --border-strong: oklch(0.36 0.006 60);
-  --accent: oklch(0.74 0.13 258);
-  --accent-foreground: oklch(0.15 0.01 258);
+  /* Dark is Ink. Mint is the accent, with Ink on top of it. Steps are Stone mixed into Ink. */
+  --background: var(--one-ink);
+  --foreground: color-mix(in srgb, var(--one-stone) 93%, var(--one-ink));
+  --card: color-mix(in srgb, var(--one-stone) 5%, var(--one-ink));
+  --card-hover: color-mix(in srgb, var(--one-stone) 9.5%, var(--one-ink));
+  --muted: color-mix(in srgb, var(--one-stone) 8.5%, var(--one-ink));
+  --muted-foreground: color-mix(in srgb, var(--one-stone) 62%, var(--one-ink));
+  --faint: color-mix(in srgb, var(--one-stone) 3%, var(--one-ink));
+  --border: color-mix(in srgb, var(--one-stone) 11.5%, var(--one-ink));
+  --border-strong: color-mix(in srgb, var(--one-stone) 21%, var(--one-ink));
+  --accent: var(--one-mint);
+  --accent-foreground: var(--one-ink);
   --warning-text: oklch(0.80 0.12 75);
-  --destructive-text: oklch(0.74 0.16 27);
-  --success-text: oklch(0.76 0.12 150);
-  --ring: oklch(0.74 0.13 258);
+  --destructive-text: #ff7a7a;
+  --success-text: var(--one-mint);
+  --ring: var(--one-mint);
   --shadow-color: 0 0 0;
   color-scheme: dark;
 }
@@ -68,7 +78,7 @@
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* The type ladder (design/SPACING.md at the repo root). Each step is named
+  /* The type ladder. Each step is named
      for the pixel size it renders at the default UI scale and defined in rem,
      so the Size setting (--ui-scale on the root) reaches text, padding and
      radii together. Hard px ignores it. 12 and 14 are deliberately absent:
@@ -95,6 +105,7 @@
 
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 
+  --shadow-xs: 0 1px 1px rgb(var(--shadow-color) / 0.04);
   --shadow-pop: 0 1px 2px rgb(var(--shadow-color) / 0.06), 0 8px 24px -8px rgb(var(--shadow-color) / 0.18);
   --shadow-float: 0 1px 1px rgb(var(--shadow-color) / 0.04), 0 16px 40px -12px rgb(var(--shadow-color) / 0.25);
 }
@@ -119,6 +130,7 @@
   :focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; border-radius: var(--radius-sm); }
   input[type="range"] { accent-color: var(--foreground); }
   input[type="checkbox"], input[type="radio"] { accent-color: var(--foreground); }
+  ::placeholder { color: var(--muted-foreground); opacity: 1; }
   ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-thumb { background: color-mix(in oklch, var(--muted-foreground) 30%, transparent); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
   ::-webkit-scrollbar-thumb:hover { background: color-mix(in oklch, var(--muted-foreground) 50%, transparent); border: 3px solid transparent; background-clip: padding-box; }
@@ -137,6 +149,14 @@
   .slide-up { animation: slide-up 140ms var(--ease-out-quart) both; }
   .slide-in-right { animation: slide-in-right 140ms var(--ease-out-quart) both; }
   .pop-in { animation: pop-in 120ms var(--ease-out-quart) both; }
+  /* Exits: a dialog or menu marked data-closing fades and shrinks a hair, then unmounts. */
+  .fade-out { animation: fade-out 100ms var(--ease-out-quart) both; }
+  .pop-out { animation: pop-out 100ms var(--ease-out-quart) both; }
+  @keyframes fade-out { from { opacity: 1 } to { opacity: 0 } }
+  @keyframes pop-out { from { opacity: 1; transform: none } to { opacity: 0; transform: scale(0.985) } }
+  /* A row leaving the list (Done, Snooze): height to zero. */
+  .row-leave { animation: row-leave 140ms var(--ease-out-quart) both; overflow: hidden; }
+  @keyframes row-leave { from { max-height: 4rem; opacity: 1 } to { max-height: 0; opacity: 0 } }
   @keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
   @keyframes slide-up { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
   @keyframes slide-in-right { from { opacity: 0; transform: translateX(6px) } to { opacity: 1; transform: none } }
@@ -149,6 +169,7 @@
   }
   @keyframes pulse-dot { 0%, 100% { opacity: 1 } 50% { opacity: 0.35 } }
   .pulse-dot { animation: pulse-dot 1.2s ease-in-out infinite; }
+  .shadow-xs { box-shadow: var(--shadow-xs); }
   .shadow-pop { box-shadow: var(--shadow-pop); }
   .shadow-float { box-shadow: var(--shadow-float); }
   .hairline-b { box-shadow: inset 0 -1px 0 var(--border); }
@@ -161,4 +182,10 @@
   font-family: var(--font-sans);
   font-size: var(--text-13);
   border-radius: var(--radius-md);
+}
+
+/* iOS Safari zooms the page when a field under 16px takes focus, and does not zoom back.
+   One deliberate hard pixel, outside the layers so it wins over the type utilities: the threshold is a pixel value. */
+@media (pointer: coarse) {
+  input, textarea, select { font-size: 16px; }
 }

@@ -1,4 +1,4 @@
-// Smoke test for @rill/core: no database, no network, no keys.
+// Smoke test for @remail/core: no database, no network, no keys.
 // Run: pnpm exec tsx scripts/smoke.ts
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -38,7 +38,7 @@ check("unknown bullet throws with its line", /INBOX\.md line 4: cannot read "the
 const inbox = fixtures.loadInbox(ROOT);
 const records = fixtures.threadRecords(inbox);
 check(`fixtures load (${records.length} threads)`, records.length >= 3);
-const goals: GoalRow[] = inbox.goals.map((g, i) => ({ id: g.id, mailboxId: "mb", title: g.title, detail: g.detail, weight: g.weight, paused: false, position: i, createdAt: new Date() }));
+const goals: GoalRow[] = inbox.goals.map((g, i) => ({ id: g.id, mailboxId: "mb", title: g.title, shortTitle: null, detail: g.detail, weight: g.weight, paused: false, position: i, createdAt: new Date() }));
 const vips: VipRow[] = inbox.vips.map((v) => ({ id: v.id, mailboxId: "mb", name: v.name, matchKind: v.matchKind, match: v.match, tier: v.tier, rules: (v.rules ?? {}) as VipRow["rules"], createdAt: new Date() }));
 const t01 = records.find((t) => t.id === inbox.threads[0]!.id)!;
 const mail = [...t01.messages].reverse().find((m) => !m.isFromMe) ?? t01.messages[t01.messages.length - 1]!;
@@ -54,12 +54,14 @@ const facts: Facts = {
   calendarInvite: false,
   messageCount: t01.messageCount,
   meetingSoon: false,
+  inviteOnCalendar: false,
 };
 const input: JevInput = { me: inbox.me, goals, vips, mail, thread: t01, facts };
 const req = jev.buildRequest(input, "jev-latest") as { model: string; state: Record<string, unknown>; questions: Record<string, unknown> };
 const qKeys = Object.keys(req.questions);
 console.log(`\nJev request for ${t01.id} "${t01.subject}": ${qKeys.length} questions: ${qKeys.join(", ")}`);
-check("question set", ["inj_agent_addressed", "inj_override", "inj_action_request", "kind", "goal", "needs_reply", "ball", "urgency", "commitment"].every((k) => qKeys.includes(k)));
+check("question set", ["inj_agent_addressed", "inj_override", "inj_action_request", "kind", "goal", "needs_reply", "ball", "urgency", "commitment", "automated", "money_or_signature", "thread_state"].every((k) => qKeys.includes(k)));
+check("the money question names the person in `me`, never a name", /person described in `me`/.test(JSON.stringify((req.questions as Record<string, { instructions: unknown }>).money_or_signature.instructions)));
 check("one vip_<id> question per description VIP", vips.filter((v) => v.matchKind === "description").every((v) => qKeys.includes(`vip_${v.id}`)));
 check("no inj_hidden without hidden text", !qKeys.includes("inj_hidden") === (mail.hiddenText.trim() === ""));
 
@@ -73,6 +75,9 @@ const answers: JevAnswers = {
   urgency: { score: 2, confidence: 0.7 },
   vipByDescription: { v3: 0.1 },
   commitment: 0.2,
+  automated: null,
+  moneyOrSignature: null,
+  threadState: null,
   model: "jev-smoke",
   inputTokens: 0,
 };
@@ -177,6 +182,76 @@ check("3 business days after Friday is Wednesday", addDays(new Date("2026-10-23T
 
 const v3 = validateDraft("Hi [Name],\n\nI hope this email finds you well. Thursday works.\n\nDana", inbound);
 check("placeholders and stock AI openers fail the draft", !v3.ok && v3.reasons.some((r) => r.includes("placeholder")) && v3.reasons.some((r) => r.includes("stock")), v3.reasons.join("; "));
+
+// 8. The three newer questions: optional in old recordings, filled from the sample's hand labels, round-tripped.
+{
+  const { fillFromLabels, answersFromLabels, SAMPLE_LABEL_MODEL } = await import("../src/jev.js");
+  const rec15 = fixtures.readRecording(ROOT, "t15")!;
+  const t15 = records.find((r) => r.id === "t15")!;
+  const in15: JevInput = { ...input, mail: t15.messages[0]!, thread: t15 };
+  const old = jev.parse(rec15.jev, in15);
+  check("a recording made before the new questions parses them as not asked", old.automated === null && old.moneyOrSignature === null && old.threadState === null);
+  const expect15 = inbox.threads.find((th) => th.id === "t15")!.expect!;
+  const filled = fillFromLabels(old, expect15);
+  check("the hand labels fill in: t15 is money, not automated, an open question", filled.moneyOrSignature === 0.9 && Math.abs((filled.automated ?? 1) - 0.1) < 1e-9 && filled.threadState?.choice === "open_question");
+  const rows15 = jev.toJudgments(filled, in15);
+  const labeled = rows15.filter((r) => r.model === SAMPLE_LABEL_MODEL).map((r) => r.question).sort().join(",");
+  check("only the filled rows say sample-label", labeled === "automated,decision,money_or_signature,thread_state" && rows15.find((r) => r.question === "kind")!.model !== SAMPLE_LABEL_MODEL, labeled);
+  check("a labeled No reads as No at 90%", rows15.find((r) => r.question === "automated")!.answer === "No" && Math.abs(rows15.find((r) => r.question === "automated")!.probability - 0.9) < 1e-9);
+  const back15 = jev.fromJudgments(rows15, { goals, vips })!;
+  check("the new answers survive the judgment rows", back15.moneyOrSignature === 0.9 && back15.threadState?.choice === "open_question" && back15.sources?.thread_state === SAMPLE_LABEL_MODEL);
+  const asked = jev.parse({ answers: { ...(rec15.jev as { answers: Record<string, unknown> }).answers, automated: { noul: 0.2 }, money_or_signature: { noul: 0.97 }, thread_state: { choice: "commitment_pending", confidence: 0.8, probabilities: { commitment_pending: 0.8 } } }, model: "jev-smoke" }, in15);
+  check("a real answer is parsed and never overwritten by a label", asked.moneyOrSignature === 0.97 && fillFromLabels(asked, { ...expect15, money: false }).moneyOrSignature === 0.97 && asked.threadState?.choice === "commitment_pending");
+  const rec06 = fixtures.readRecording(ROOT, "t06")!;
+  const t06 = records.find((r) => r.id === "t06")!;
+  const u06 = jev.parse(rec06.jev, { ...input, mail: t06.messages[0]!, thread: t06 }).urgency.score;
+  check("an urgency score of 2.67 reads as level 3, not 1", u06 === 3, String(u06));
+  const t41 = inbox.threads.find((th) => th.id === "t41")!;
+  const r41 = records.find((r) => r.id === "t41")!;
+  const a41 = answersFromLabels(t41.expect, { ...input, mail: r41.messages[r41.messages.length - 1]!, thread: r41 });
+  check("a thread with no recording is judged from its labels", a41 !== null && a41.model === SAMPLE_LABEL_MODEL && a41.threadState?.choice === "closed_thanks" && a41.needsReply < 0.5 && a41.kind.choice === "person");
+  check("labels without a kind cannot stand in for a whole judgment", answersFromLabels(expect15, in15) === null);
+  check("every sample thread carries the three labels", inbox.threads.every((th) => typeof th.expect?.money === "boolean" && typeof th.expect?.automated === "boolean" && Boolean(th.expect?.threadState)));
+  const cases = (f: (e: NonNullable<(typeof inbox.threads)[number]["expect"]>) => boolean) => inbox.threads.filter((th) => f(th.expect!)).length;
+  check("the sample has money, automated, closed and resolved cases", cases((e) => e.money === true) >= 5 && cases((e) => e.automated === true) >= 5 && cases((e) => e.threadState === "closed_thanks") >= 2 && cases((e) => e.threadState === "resolved_fyi") >= 5);
+  check("INBOX.md sets the automated and money lines", policy.thresholds.automated === 0.5 && policy.thresholds.moneyOrSignature === 0.5);
+  let bad = "";
+  try { compileInbox(md.replace("- automated: probability at least 0.5", "- the weather: probability at least 0.5")); } catch (e) { bad = (e as Error).message; }
+  check("an unknown line under What counts is a compile error", /cannot read "the weather/.test(bad), bad);
+}
+
+// 9. Money, signatures and legal deadlines: a hard rule above the lanes.
+{
+  const withMoney = (p: number | null, over: Partial<JevAnswers> = {}): JevAnswers => ({ ...answers, goal: goalNone, moneyOrSignature: p, ...over });
+  const receipt: Partial<JevAnswers> = { kind: { choice: "receipt", confidence: 0.97, probabilities: { receipt: 0.97 } }, needsReply: 0.03, ball: { choice: "nobody", confidence: 0.9, probabilities: { nobody: 0.9 } }, urgency: { score: 0, confidence: 0.9 }, automated: 0.95 };
+  const invoice = decide(policy, { facts: { ...plain, hasListUnsubscribe: true }, answers: withMoney(0.93, receipt), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("an invoice from a no-reply sender stays in Other, flagged, at the floor", invoice.lane === "other" && invoice.money && invoice.priority === 60, JSON.stringify(invoice));
+  check("its rule says why in words", /money or a signature: never filed for you, priority at least 60/.test(invoice.rule), invoice.rule);
+  const plainReceipt = decide(policy, { facts: plain, answers: withMoney(0.05, receipt), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("a receipt with no money keeps the penalty", plainReceipt.priority === 0 && !plainReceipt.money);
+  const sign = decide(policy, { facts: plain, answers: withMoney(0.96, { urgency: { score: 2, confidence: 0.7 } }), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("a signature request adds 20: 12 + 10 + 20 = 42, lifted to the floor", sign.lane === "reply" && sign.priority === 60 && sign.money, `${sign.lane} ${sign.priority}`);
+  const big = decide(policy, { facts: plain, answers: { ...answers, moneyOrSignature: 0.9 }, goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("the boost stacks on a goal: 59 + 20 = 79", big.priority === 79, String(big.priority));
+  const notAsked = decide(policy, { facts: plain, answers: withMoney(null), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("an answer that was never asked is never money", !notAsked.money && !/money/.test(notAsked.checkReason ?? ""));
+  const nearMoney = decide(policy, { facts: plain, answers: withMoney(0.42, { needsReply: 0.95 }), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("money at 42% is not flagged but gets Check with the reason", !nearMoney.money && nearMoney.check && /money or a signature at 42%, close to the 50% line/.test(nearMoney.checkReason ?? ""), nearMoney.checkReason ?? "");
+  const justOver = decide(policy, { facts: plain, answers: withMoney(0.58, { needsReply: 0.95 }), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("money at 58% is flagged and still gets Check", justOver.money && justOver.check && /money or a signature at 58%/.test(justOver.checkReason ?? ""));
+  const pricedPitch = decide(policy, { facts: { ...plain, firstTimeSender: true, isReply: false }, answers: withMoney(0.8, { kind: { choice: "cold_pitch", confidence: 0.95, probabilities: { cold_pitch: 0.95 } } }), goals, vips, senderStatus: "unknown", thresholds: t, judgedBy: "jev" });
+  check("a cold pitch that names a price is flagged but gets no floor", pricedPitch.money && pricedPitch.priority < 60 && pricedPitch.lane === "screener", `${pricedPitch.priority}`);
+  const phish = decide(policy, { facts: plain, answers: withMoney(0.95, { screen: { ...answers.screen, actionRequest: 0.92 } }), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" });
+  check("a quarantined payment demand gets no flag and no floor", !phish.money && phish.priority === 0 && phish.lane === "other");
+  const custom = decide(policy, { facts: plain, answers: withMoney(0.6, receipt), goals, vips, senderStatus: "let_in", thresholds: { ...t, moneyOrSignature: 0.8 }, judgedBy: "jev" });
+  check("the money line can be moved in settings", !custom.money);
+  check("INBOX.md declares the floor, the boost and the penalty exemption", policy.money.floor === 60 && policy.money.boost === 20 && policy.money.ignoreKindPenalty && !policy.money.coldPitchFloor && policy.money.alwaysInBrief && policy.check.moneyBand);
+  const noSection = compileInbox(md.replace(/## Money, signatures and legal deadlines[\s\S]*?## The Check badge/, "## The Check badge"));
+  check("without the section there is no floor, but the flag stands", noSection.money.floor === null && noSection.money.neverFile === true && decide(noSection, { facts: plain, answers: withMoney(0.93, receipt), goals, vips, senderStatus: "let_in", thresholds: t, judgedBy: "jev" }).money);
+  let badMoney = "";
+  try { compileInbox(md.replace("- it adds 20", "- it glows green")); } catch (e) { badMoney = (e as Error).message; }
+  check("an unknown money bullet is a compile error", /cannot read "it glows green"/.test(badMoney), badMoney);
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

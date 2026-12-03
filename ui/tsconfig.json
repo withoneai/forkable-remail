@@ -11,7 +11,7 @@
     "noEmit": true,
     "resolveJsonModule": true,
     "baseUrl": ".",
-    "paths": { "@/*": ["./src/*"], "@rill/core/*": ["../packages/core/src/*"] }
+    "paths": { "@/*": ["./src/*"], "@remail/core/*": ["../packages/core/src/*"] }
   },
   "include": ["src", "../packages/core/src/api-types.ts", "../packages/core/src/types.ts"]
 }

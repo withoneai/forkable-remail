@@ -1,8 +1,9 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Victor from LangPartners invites Dana to a Board sync on Thursday October 29, 2026, 10:00 to 11:00am Pacific, covering Q3 review, seed round terms, and a hiring update. Priya from Northwind VC is also a guest.",
-    "ask": "Confirm attendance: Yes, No, or Maybe"
+    "summary": "Victor from LangPartners invites Dana to a Board sync on {{eventDay:e04}}, 10:00 to 11:00am Pacific, covering Q3 review, seed round terms, and a hiring update. Priya from Northwind VC is also a guest.",
+    "ask": "Confirm attendance: Yes, No, or Maybe",
+    "gist": "Victor invited you to the board sync."
   },
   "jev": {
     "answers": {

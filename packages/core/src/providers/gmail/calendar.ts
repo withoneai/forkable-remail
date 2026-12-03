@@ -1,7 +1,9 @@
+import { activity } from "../../activity.js";
 import type { Ctx, CalendarProvider } from "../../contract.js";
 import { one } from "../../one.js";
 import type { CalendarEvent, CalendarRecord, FreeBusySlot, RsvpResponse } from "../../types.js";
 import { linkBlock } from "../../conferencing.js";
+import { calendarName, eventName, eventRefs } from "../naming.js";
 import { calendarFromGoogle, eventFromGoogle, freeBusyFromGoogle, type GCalEvent, type GCalListEntry } from "./calendarMappers.js";
 
 // The Google Calendar CalendarProvider. Action ids are the One catalog's
@@ -61,6 +63,7 @@ export const googleCalendar: CalendarProvider = {
   },
 
   async listEvents(ctx, calendarId, opts) {
+    const named = await calendarName(ctx, calendarId);
     return one.call<{ items?: GCalEvent[] }, { events: CalendarEvent[] }>(ctx, {
       platform: "google-calendar",
       action: "events-list",
@@ -70,7 +73,8 @@ export const googleCalendar: CalendarProvider = {
       path: CALENDAR_ACTIONS.eventsList.path,
       pathParams: { calendarId },
       query: { timeMin: opts.from, timeMax: opts.to, singleEvents: "true", orderBy: "startTime", maxResults: "250" },
-      summary: `Read ${calendarId} for the week`,
+      summary: activity.readCalendar(named.name),
+      refs: named.refs,
       fixture: () => ({ events: [] }),
       pick: (d) => ({ events: (d?.items ?? []).map((e) => eventFromGoogle(e, calendarId, selfEmailOf(ctx))).filter((e): e is CalendarEvent => e !== null) }),
     });
@@ -78,6 +82,7 @@ export const googleCalendar: CalendarProvider = {
 
   async getEvent(ctx, calendarId, eventId) {
     const selfEmail = selfEmailOf(ctx);
+    const named = await eventName(ctx, calendarId, eventId);
     return one.call<GCalEvent, CalendarEvent | null>(ctx, {
       platform: "google-calendar",
       action: "events-get",
@@ -86,7 +91,8 @@ export const googleCalendar: CalendarProvider = {
       method: CALENDAR_ACTIONS.eventsGet.method,
       path: CALENDAR_ACTIONS.eventsGet.path,
       pathParams: { calendarId, eventId },
-      summary: `Read event ${eventId}`,
+      summary: activity.readEvent(named.title),
+      refs: named.refs,
       fixture: () => eventFromGoogle(syntheticEvent(calendarId, eventId, selfEmail), calendarId, selfEmail),
       pick: (d) => eventFromGoogle(d, calendarId, selfEmail),
     });
@@ -111,7 +117,8 @@ export const googleCalendar: CalendarProvider = {
       body: {
         attendees: attendees.map((a) => ({ email: a.email, displayName: a.name ?? undefined, self: a.self, organizer: a.organizer, responseStatus: a.response, comment: a.email.toLowerCase() === selfEmail ? note : undefined })),
       },
-      summary: `RSVP ${response} to ${current?.title ?? eventId}`,
+      summary: activity.rsvp(response, current?.title ?? null),
+      refs: eventRefs(ctx, calendarId, eventId),
       fixture: () => eventFromGoogle(syntheticEvent(calendarId, eventId, selfEmail, { attendees: attendees.map((a) => ({ email: a.email, self: a.self, responseStatus: a.response })) }), calendarId, selfEmail) ?? syntheticEventFallback(calendarId, eventId, selfEmail, response),
       pick: (d) => eventFromGoogle(d, calendarId, selfEmail) ?? syntheticEventFallback(calendarId, eventId, selfEmail, response),
     });
@@ -130,7 +137,7 @@ export const googleCalendar: CalendarProvider = {
       end: { dateTime: input.end, timeZone: input.timeZone },
       attendees: input.attendees.map((email) => ({ email, displayName: input.attendeeNames?.[email] })),
     };
-    if (meet) body.conferenceData = { createRequest: { requestId: `rill-${Date.now()}`, conferenceSolutionKey: { type: "hangoutsMeet" } } };
+    if (meet) body.conferenceData = { createRequest: { requestId: `remail-${Date.now()}`, conferenceSolutionKey: { type: "hangoutsMeet" } } };
     return one.call<GCalEvent, CalendarEvent>(ctx, {
       platform: "google-calendar",
       action: "events-insert",
@@ -142,7 +149,7 @@ export const googleCalendar: CalendarProvider = {
       query: meet ? { conferenceDataVersion: "1" } : undefined,
       body,
       summary: `Create "${input.title}"`,
-      fixture: () => eventFromGoogle(syntheticEvent(calendarId, `created-${Date.now()}`, selfEmailOf(ctx), { summary: input.title, description, location: input.location ?? input.link?.url, start: { dateTime: input.start, timeZone: input.timeZone }, end: { dateTime: input.end, timeZone: input.timeZone }, organizer: { email: selfEmailOf(ctx) }, attendees: [{ email: selfEmailOf(ctx), self: true, organizer: true, responseStatus: "accepted" }, ...input.attendees.map((email) => ({ email, displayName: input.attendeeNames?.[email], responseStatus: "needsAction" }))], hangoutLink: meet ? "https://meet.google.com/sample-rill" : undefined }), calendarId, selfEmailOf(ctx)) ?? syntheticEventFallback(calendarId, "created", selfEmailOf(ctx), "accepted"),
+      fixture: () => eventFromGoogle(syntheticEvent(calendarId, `created-${Date.now()}`, selfEmailOf(ctx), { summary: input.title, description, location: input.location ?? input.link?.url, start: { dateTime: input.start, timeZone: input.timeZone }, end: { dateTime: input.end, timeZone: input.timeZone }, organizer: { email: selfEmailOf(ctx) }, attendees: [{ email: selfEmailOf(ctx), self: true, organizer: true, responseStatus: "accepted" }, ...input.attendees.map((email) => ({ email, displayName: input.attendeeNames?.[email], responseStatus: "needsAction" }))], hangoutLink: meet ? "https://meet.google.com/sample-remail" : undefined }), calendarId, selfEmailOf(ctx)) ?? syntheticEventFallback(calendarId, "created", selfEmailOf(ctx), "accepted"),
       pick: (d) => eventFromGoogle(d, calendarId, selfEmailOf(ctx)) ?? syntheticEventFallback(calendarId, "created", selfEmailOf(ctx), "accepted"),
     });
   },
@@ -167,14 +174,14 @@ export const googleCalendar: CalendarProvider = {
     const query: Record<string, string> = {};
     if (patch.notify) query.sendUpdates = patch.notify;
     if (patch.conferencing === "google-meet") {
-      body.conferenceData = { createRequest: { requestId: `rill-${Date.now()}`, conferenceSolutionKey: { type: "hangoutsMeet" } } };
+      body.conferenceData = { createRequest: { requestId: `remail-${Date.now()}`, conferenceSolutionKey: { type: "hangoutsMeet" } } };
       query.conferenceDataVersion = "1";
     } else if (patch.conferencing === null) {
       body.conferenceData = null;
       query.conferenceDataVersion = "1";
     }
     const cur = patch.current;
-    // The fixture is the event as Rill has it with the patch applied, so the sample behaves like a calendar that accepted the change.
+    // The fixture is the event as Remail has it with the patch applied, so the sample behaves like a calendar that accepted the change.
     const fixtureEvent = (): CalendarEvent => ({
       ...cur,
       title: patch.title ?? cur.title,
@@ -183,7 +190,7 @@ export const googleCalendar: CalendarProvider = {
       start: patch.start ?? cur.start, end: patch.end ?? cur.end, timeZone: patch.timeZone ?? cur.timeZone, allDay: patch.allDay ?? cur.allDay,
       attendees: patch.attendees ?? cur.attendees,
       status: patch.status ?? cur.status,
-      joinUrl: patch.conferencing === "google-meet" ? "https://meet.google.com/sample-rill" : patch.conferencing === null ? (patch.link?.url ?? null) : cur.joinUrl,
+      joinUrl: patch.conferencing === "google-meet" ? "https://meet.google.com/sample-remail" : patch.conferencing === null ? (patch.link?.url ?? null) : cur.joinUrl,
       updated: new Date().toISOString(),
     });
     return one.call<GCalEvent, CalendarEvent>(ctx, {
@@ -233,6 +240,7 @@ export const googleCalendar: CalendarProvider = {
   },
 
   async watch(ctx, calendarId, webhookUrl) {
+    const named = await calendarName(ctx, calendarId);
     return one.call<{ id?: string; resourceId?: string; expiration?: string }, { channelId: string; resourceId?: string; expiresAt: string }>(ctx, {
       platform: "google-calendar",
       action: "events-watch",
@@ -241,8 +249,9 @@ export const googleCalendar: CalendarProvider = {
       method: CALENDAR_ACTIONS.eventsWatch.method,
       path: CALENDAR_ACTIONS.eventsWatch.path,
       pathParams: { calendarId },
-      body: { id: `rill-${calendarId}-${Date.now()}`, type: "web_hook", address: webhookUrl },
-      summary: `Watch ${calendarId} for changes`,
+      body: { id: `remail-${calendarId}-${Date.now()}`, type: "web_hook", address: webhookUrl },
+      summary: activity.watchCalendar(named.name),
+      refs: named.refs,
       fixture: () => ({ channelId: "fixture-channel", expiresAt: new Date(Date.now() + 7 * 864e5).toISOString() }),
       pick: (d) => ({ channelId: d?.id ?? "unknown", resourceId: d?.resourceId, expiresAt: new Date(Number(d?.expiration ?? Date.now())).toISOString() }),
     });
@@ -257,7 +266,7 @@ export const googleCalendar: CalendarProvider = {
       method: CALENDAR_ACTIONS.channelsStop.method,
       path: CALENDAR_ACTIONS.channelsStop.path,
       body: { id: channelId, resourceId },
-      summary: `Stop watch channel ${channelId}`,
+      summary: activity.stopWatch(),
       fixture: () => undefined,
       pick: () => undefined,
     });

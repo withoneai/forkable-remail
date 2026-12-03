@@ -1,14 +1,15 @@
+import { activity } from "../activity.js";
 import { agents, prettyPath } from "../agents.js";
-import type { AskResponse, BriefResponse, EngineOption, MeetingPrep } from "../api-types.js";
-import type { Ctx, DetectedCli, RillEnv, Writer, WriterLayer } from "../contract.js";
+import { ASK_RESPONSE_DEFAULTS, BRIEF_RESPONSE_DEFAULTS, briefSectionCount, type AskResponse, type BriefResponse, type EngineOption, type MeetingPrep } from "../api-types.js";
+import type { Ctx, DetectedCli, RemailEnv, Writer, WriterLayer } from "../contract.js";
 import { fixtures } from "../fixtures.js";
 import { one } from "../one.js";
-import { BALLS, KINDS, type Ball, type JevAnswers, type Kind, type WriterEngine } from "../types.js";
+import { BALLS, KINDS, THREAD_PHASES, type Ball, type JevAnswers, type Kind, type ThreadPhase, type WriterEngine } from "../types.js";
 import { fixtureWriter, isCanned } from "./engines/fixture.js";
 import { localWriter, LOCAL_MODELS } from "./engines/local.js";
 import { ONE_MODELS, oneWriter } from "./engines/one.js";
 import { localModels, oneModels } from "./models.js";
-import { askPrompt, briefPrompt, draftPrompt, jevFallbackPrompt, parseJsonObject, prepPrompt, summaryPrompt } from "./prompts.js";
+import { askPrompt, briefPrompt, draftPrompt, draftTwoPrompt, jevFallbackPrompt, parseJsonObject, prepPrompt, summaryPrompt } from "./prompts.js";
 import { validateDraft } from "./validate.js";
 
 // The writer: one interface, three transports (a local coding agent, a model
@@ -24,14 +25,30 @@ const LOCAL_META: Record<DetectedCli["id"], { name: string; install: string; sig
   "gemini-cli": { name: "Gemini CLI", install: "npm install -g @google/gemini-cli", signIn: "gemini" },
 };
 const ONE_META = {
-  anthropic: { name: "Claude Sonnet", detail: "Anthropic through One, on your grant", cost: "est. $0.004 a draft", add: "Connect Anthropic in One and grant it to Rill" },
-  openai: { name: "GPT", detail: "OpenAI through One, on your grant", cost: "est. $0.003 a draft", add: "Connect OpenAI in One and grant it to Rill" },
-  gemini: { name: "Gemini", detail: "Google through One, on your grant", cost: "est. $0.002 a draft", add: "Connect Gemini in One and grant it to Rill" },
+  anthropic: { name: "Claude Sonnet", detail: "Anthropic through One, with the access you gave Remail", cost: "est. $0.004 a draft", add: "Connect Anthropic in One and allow Remail to use it" },
+  openai: { name: "GPT", detail: "OpenAI through One, with the access you gave Remail", cost: "est. $0.003 a draft", add: "Connect OpenAI in One and allow Remail to use it" },
+  gemini: { name: "Gemini", detail: "Google through One, with the access you gave Remail", cost: "est. $0.002 a draft", add: "Connect Gemini in One and allow Remail to use it" },
 } as const;
 type OneProvider = keyof typeof ONE_META;
+
+/**
+ * One coding agent on this machine as the engine list shows it. `detail` is a line a person can read
+ * ("Installed and signed in"); where the program is and which version it is ride in `binPath` and `version`,
+ * for a tooltip or a debug line. `models` lists what it can be asked for (`models` can read the program, so it
+ * is injectable for tests). Pure apart from that.
+ */
+export function localEngineOption(id: DetectedCli["id"], cli: DetectedCli | undefined, models: (id: DetectedCli["id"], bin: string) => EngineOption["models"] = localModels): EngineOption {
+  const meta = LOCAL_META[id];
+  const base = { id, group: "local" as const, name: meta.name, cost: "Your subscription" };
+  if (!cli?.bin) return { ...base, detail: "Not installed on this machine", status: "missing", install: meta.install };
+  const where = { binPath: prettyPath(cli.bin), ...(cli.version ? { version: cli.version } : {}) };
+  if (cli.signedIn === false) return { ...base, detail: "Installed, not signed in", status: "signed_out", install: meta.signIn, ...where };
+  // `signedIn: null` means Remail could not tell (it has no way to ask this program), so it does not claim it.
+  return { ...base, detail: cli.signedIn === true ? "Installed and signed in" : "Installed", status: "ready", model: LOCAL_MODELS[id].draft, models: models(id, cli.bin), ...where };
+}
 const ONE_PROVIDERS = Object.keys(ONE_META) as OneProvider[];
 
-export const connectConfigured = (env: RillEnv) => Boolean(env.ONE_CLIENT_ID && env.ONE_CLIENT_SECRET && env.ONE_CONNECT_KEY);
+export const connectConfigured = (env: RemailEnv) => Boolean(env.ONE_CLIENT_ID && env.ONE_CLIENT_SECRET && env.ONE_CONNECT_KEY);
 const oneAvailable = (granted: string[] | undefined, p: OneProvider) => Boolean(granted?.includes(p));
 
 /** Which fixture writer wraps which inner writer, so fastVariant can reach through. */
@@ -72,16 +89,7 @@ export const writer: WriterLayer = {
     if (env.LOCAL) {
       const clis = await agents.detect();
       for (const id of Object.keys(LOCAL_META) as DetectedCli["id"][]) {
-        const cli = clis.find((c) => c.id === id);
-        const meta = LOCAL_META[id];
-        if (!cli?.bin) {
-          options.push({ id, group: "local", name: meta.name, detail: "Not found on this machine", status: "missing", cost: "Your subscription", install: meta.install });
-        } else if (cli.signedIn === false) {
-          options.push({ id, group: "local", name: meta.name, detail: `Found at ${prettyPath(cli.bin)} · sign in to use it`, status: "signed_out", cost: "Your subscription", install: meta.signIn });
-        } else {
-          const bits = [`Found at ${prettyPath(cli.bin)}`, cli.version ? `v${cli.version}` : null, "tool-less mode"].filter(Boolean);
-          options.push({ id, group: "local", name: meta.name, detail: bits.join(" · "), status: "ready", cost: "Your subscription", model: LOCAL_MODELS[id].draft, models: localModels(id, cli.bin) });
-        }
+        options.push(localEngineOption(id, clis.find((c) => c.id === id)));
       }
     }
     const claudeBin = env.LOCAL ? ((await agents.detect()).find((c) => c.id === "claude-code")?.bin ?? null) : null;
@@ -104,7 +112,7 @@ export const writer: WriterLayer = {
       id: "connect-own",
       group: "connect",
       name: "Connect your Anthropic, OpenAI or Gemini",
-      detail: connect ? "Custom access: generate only. Owned in your One account" : "Connect is not configured on this server",
+      detail: connect ? "Your own model account, connected in One. It can only write text" : "Sign in with One is not set up on this server",
       status: connect ? "available" : "unavailable",
       cost: "Your account",
     });
@@ -153,19 +161,20 @@ export const writer: WriterLayer = {
       recordingKey: { threadId: thread.id, key: "summary" },
     });
     try {
-      const j = parseJsonObject<{ summary?: unknown; ask?: unknown }>(out.text);
+      const j = parseJsonObject<{ summary?: unknown; ask?: unknown; gist?: unknown }>(out.text);
       const summary = typeof j.summary === "string" ? j.summary.trim() : "";
       if (!summary) throw new Error("no summary");
-      return { summary: clean(summary), ask: typeof j.ask === "string" && j.ask.trim() ? clean(j.ask.trim()) : null };
+      const gist = typeof j.gist === "string" && j.gist.trim() ? clean(clip(j.gist.replace(/\s+/g, " ").trim(), 140)) : null;
+      return { summary: clean(summary), ask: typeof j.ask === "string" && j.ask.trim() ? clean(j.ask.trim()) : null, gist };
     } catch {
-      return { summary: clean(clip(out.text.replace(/\s+/g, " ").trim(), 300)), ask: null };
+      return { summary: clean(clip(out.text.replace(/\s+/g, " ").trim(), 300)), ask: null, gist: null };
     }
   },
 
   async draft(ctx, w, input) {
     let last: { body: string; validator: { ok: boolean; reasons: string[] } } = { body: "", validator: { ok: false, reasons: ["not attempted"] } };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const p = draftPrompt(input, ctx.mailbox.address, attempt === 0 ? undefined : last.validator.reasons);
+      const p = draftPrompt(input, ctx.mailbox.address, attempt === 0 ? undefined : last.validator.reasons, ctx.settings.voice);
       const out = await w.complete(ctx, {
         system: p.system,
         user: p.user,
@@ -183,10 +192,34 @@ export const writer: WriterLayer = {
     return last;
   },
 
+  async draftTwo(ctx, w, input) {
+    let rejected: string[] | undefined;
+    let last: { label: string; body: string; validator: { ok: boolean; reasons: string[] } }[] | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const p = draftTwoPrompt(input, ctx.mailbox.address, rejected, ctx.settings.voice);
+      const out = await w.complete(ctx, {
+        system: p.system,
+        user: p.user,
+        json: true,
+        maxTokens: p.maxTokens,
+        summary: `${attempt === 0 ? "Two answers" : "Two answers again"} for ${input.mail.from.name || input.mail.from.email}`,
+        recordingKey: attempt === 0 ? { threadId: input.thread.id, key: "drafts2" } : undefined,
+      });
+      if (isCanned(out.text)) return null;
+      const two = parseTwoAnswers(out.text);
+      if (!two) return null;
+      last = two.map((a) => ({ ...a, validator: validateDraft(a.body, input.mail.body) }));
+      if (last.every((a) => a.validator.ok)) return last;
+      if (out.model === "recorded") return last; // a recording is replayed as is
+      rejected = [...new Set(last.flatMap((a) => a.validator.reasons))];
+    }
+    return last;
+  },
+
   async brief(ctx, w, input) {
     const kpis = briefKpis(input);
     const p = briefPrompt(input);
-    const known = new Set([...input.vipsWaiting, ...input.goalMoves, ...input.repliesOwed, ...input.followUps].map((x) => x.threadId));
+    const known = new Set([...input.vipsWaiting, ...input.goalMoves, ...input.repliesOwed, ...input.followUps, ...input.sections.money, ...input.sections.pinned, ...input.sections.promised, ...input.sections.drafts].map((x) => x.threadId));
     const fallbackLines = codeLines(input);
     let lines = fallbackLines;
     let text = fallbackText(input);
@@ -194,7 +227,7 @@ export const writer: WriterLayer = {
     const empty = known.size === 0;
     if (!empty) {
       try {
-        const out = await w.complete(ctx, { system: p.system, user: p.user, json: true, maxTokens: p.maxTokens, summary: `Write the brief for ${input.forDate}`, recordingKey: { threadId: `brief-${input.forDate}`, key: "brief" } });
+        const out = await w.complete(ctx, { system: p.system, user: p.user, json: true, maxTokens: p.maxTokens, summary: activity.writeBrief(input.forDate), recordingKey: { threadId: `brief-${input.forDate}`, key: "brief" } });
         model = out.model;
         const j = parseJsonObject<{ lines?: unknown; text?: unknown }>(out.text);
         if (Array.isArray(j.lines)) {
@@ -216,7 +249,7 @@ export const writer: WriterLayer = {
         // the code-built lines stand
       }
     }
-    const res: BriefResponse = { forDate: input.forDate, generatedAt: new Date().toISOString(), kpis, lines, text, engine: w.engine, model, today: todayOf(input) };
+    const res: BriefResponse = { forDate: input.forDate, generatedAt: new Date().toISOString(), kpis, lines, text, engine: w.engine, model, today: todayOf(input), sections: input.sections, ...BRIEF_RESPONSE_DEFAULTS };
     return res;
   },
 
@@ -224,10 +257,10 @@ export const writer: WriterLayer = {
     const me = await meOf(ctx);
     const p = askPrompt(q, evidence, me);
     if (evidence.length === 0) {
-      return { answer: "Nothing in the inbox matches that question yet.", citations: [], engine: w.engine, model: w.model };
+      return { answer: "Nothing in the inbox matches that question yet.", citations: [], engine: w.engine, model: w.model, ...ASK_RESPONSE_DEFAULTS };
     }
     const out = await w.complete(ctx, { system: p.system, user: p.user, json: true, maxTokens: p.maxTokens, summary: `Ask: "${clip(q, 50)}"` });
-    const res: AskResponse = { answer: "", citations: [], engine: w.engine, model: out.model };
+    const res: AskResponse = { answer: "", citations: [], engine: w.engine, model: out.model, ...ASK_RESPONSE_DEFAULTS };
     try {
       const j = parseJsonObject<{ answer?: unknown; citations?: unknown }>(out.text);
       res.answer = clean(typeof j.answer === "string" ? j.answer.trim() : clip(out.text, 600));
@@ -248,7 +281,7 @@ export const writer: WriterLayer = {
 
   async judgeFallback(ctx, w, input) {
     const p = jevFallbackPrompt(input);
-    const out = await w.complete(ctx, { system: p.system, user: p.user, json: true, maxTokens: p.maxTokens, summary: `Writer judges "${clip(input.mail.subject || "(no subject)", 50)}"` });
+    const out = await w.complete(ctx, { system: p.system, user: p.user, json: true, maxTokens: p.maxTokens, summary: `Your writing model sorts "${clip(input.mail.subject || "(no subject)", 50)}"` });
     const j = parseJsonObject<Record<string, unknown>>(out.text);
     const n = (v: unknown, d = 0.5) => cap(v, 1, d);
     const conf = (v: unknown) => Math.min(0.6, cap(v, 1, 0.6));
@@ -280,6 +313,11 @@ export const writer: WriterLayer = {
       urgency: { score: Math.round(cap(j.urgency, 3, 1)), confidence: 0.6 },
       vipByDescription,
       commitment: capNoul(n(j.commitment, 0)),
+      // A writer that skipped one of the newer keys leaves it unasked (null), never guessed.
+      automated: typeof j.automated === "number" ? capNoul(n(j.automated)) : null,
+      moneyOrSignature: typeof j.money_or_signature === "number" ? capNoul(n(j.money_or_signature)) : null,
+      decision: typeof j.decision === "number" ? capNoul(n(j.decision)) : null,
+      threadState: (THREAD_PHASES as readonly string[]).includes(String(j.thread_state)) ? choice<ThreadPhase>(j.thread_state, THREAD_PHASES, "open_question", j.thread_state_confidence) : null,
       model: `${w.provider}/${out.model}`,
       inputTokens: 0,
     };
@@ -343,6 +381,9 @@ function briefKpis(input: Parameters<WriterLayer["brief"]>[2]): BriefResponse["k
     { label: "Moves a goal", value: input.goalMoves.length, hint: `${goalsTouched} ${goalsTouched === 1 ? "goal" : "goals"}` },
     { label: "Replies owed", value: input.repliesOwed.length, hint: `${drafted} drafted` },
     { label: "Follow-ups due", value: input.followUps.length, hint: input.followUps.length ? "you wrote last" : "nothing overdue" },
+    // A section's count is what it lists plus what it holds beyond its five.
+    { label: "Money or signature", value: briefSectionCount(input.sections, "money"), hint: briefSectionCount(input.sections, "money") ? "still owed or unsigned" : "nothing open" },
+    { label: "You promised", value: briefSectionCount(input.sections, "promised"), hint: briefSectionCount(input.sections, "promised") ? "still open" : "nothing open" },
     { label: "Screened out", value: input.screenedOut, hint: "kept out of your lanes" },
   ];
 }
@@ -372,7 +413,18 @@ function codeLines(input: Parameters<WriterLayer["brief"]>[2]): BriefResponse["l
   for (const g of input.goalMoves.slice(0, 3)) lines.push({ when: g.goalTitle, title: g.subject, detail: g.summary ?? `From ${g.from}.`, tone: "neutral", threadId: g.threadId });
   for (const r of input.repliesOwed.slice(0, 2)) lines.push({ when: "Reply", title: `${r.from}: ${r.subject}`, detail: r.hasDraft ? "Draft ready." : "No draft yet.", tone: "neutral", threadId: r.threadId });
   for (const f of input.followUps.slice(0, 2)) lines.push({ when: "Follow up", title: `No reply from ${f.to} in ${f.daysSilent} days`, detail: f.subject, tone: "neutral", threadId: f.threadId });
-  return lines.slice(0, 8);
+  // Money and signatures are always in the brief: the first ones not already listed take the last places.
+  const listed = new Set(lines.map((l) => l.threadId));
+  const money = input.sections.money.filter((m) => !listed.has(m.threadId)).slice(0, 2).map((m) => ({ when: "Money", title: `${m.from}: ${m.subject}`, detail: m.detail ?? "Money or a signature is involved.", tone: "warning" as const, threadId: m.threadId }));
+  // A draft that has waited through three briefs gets a line asking for a decision.
+  const stuck = input.sections.drafts.filter((d) => d.escalated && !listed.has(d.threadId)).slice(0, 2).map((d) => ({ when: "Draft waiting", title: `${d.from}: ${d.subject}`, detail: `This draft has waited through ${d.briefAppearances} briefs. Send it, edit it or drop it.`, tone: "warning" as const, threadId: d.threadId }));
+  const promised = input.sections.promised.filter((p) => !listed.has(p.threadId)).slice(0, 2).map((p) => ({ when: "You promised", title: `${p.from}: ${p.subject}`, detail: p.detail ?? "You said you would come back on this.", tone: "neutral" as const, threadId: p.threadId }));
+  lines.push(...promised, ...stuck);
+  // Pinned threads are always in the brief too, ahead of everything else.
+  const pinned = input.sections.pinned.slice(0, 3).map((p) => ({ when: "Pinned", title: `${p.from}: ${p.subject}`, detail: p.detail ?? "You pinned this.", tone: "neutral" as const, threadId: p.threadId }));
+  const pinnedIds = new Set(pinned.map((p) => p.threadId));
+  const rest = lines.filter((l) => !pinnedIds.has(l.threadId ?? "")).slice(0, Math.max(0, 8 - money.length - pinned.length));
+  return [...pinned, ...rest, ...money.filter((m) => !pinnedIds.has(m.threadId))];
 }
 
 function fallbackText(input: Parameters<WriterLayer["brief"]>[2]): string {
@@ -381,8 +433,36 @@ function fallbackText(input: Parameters<WriterLayer["brief"]>[2]): string {
   if (input.goalMoves.length) parts.push(`${input.goalMoves.length} ${input.goalMoves.length === 1 ? "email moves" : "emails move"} a goal.`);
   if (input.repliesOwed.length) parts.push(`You owe ${input.repliesOwed.length} ${input.repliesOwed.length === 1 ? "reply" : "replies"}, ${input.repliesOwed.filter((r) => r.hasDraft).length} drafted.`);
   if (input.followUps.length) parts.push(`${input.followUps.length} follow-${input.followUps.length === 1 ? "up is" : "ups are"} due.`);
+  const moneyOpen = briefSectionCount(input.sections, "money");
+  if (moneyOpen) parts.push(`${moneyOpen} open ${moneyOpen === 1 ? "thread involves" : "threads involve"} money or a signature.`);
   if (input.screenedOut) parts.push(`${input.screenedOut} ${input.screenedOut === 1 ? "sender" : "senders"} screened out.`);
   return parts.join(" ");
 }
 
 export type { WriterEngine };
+
+/** A two-answer label: at most 6 words, no dashes or exclamation marks. */
+function cleanLabel(s: string): string {
+  const words = clean(s.replace(/["“”]/g, "").replace(/\s+/g, " ").trim()).replace(/[.,;:]+$/, "").split(" ").filter(Boolean);
+  return words.slice(0, 6).join(" ");
+}
+
+/**
+ * The writer's two answers, or null when the text is not exactly two usable, different answers. Bodies are
+ * kept as written (the validator judges them); labels are cleaned and cut to 6 words.
+ */
+export function parseTwoAnswers(text: string): { label: string; body: string }[] | null {
+  let j: { answers?: unknown };
+  try { j = parseJsonObject<{ answers?: unknown }>(text); } catch { return null; }
+  if (!Array.isArray(j.answers) || j.answers.length !== 2) return null;
+  const out: { label: string; body: string }[] = [];
+  for (const a of j.answers) {
+    if (!a || typeof a !== "object") return null;
+    const label = cleanLabel(String((a as Record<string, unknown>).label ?? ""));
+    const body = String((a as Record<string, unknown>).body ?? "").trim();
+    if (!label || !body) return null;
+    out.push({ label, body });
+  }
+  if (out[0]!.body === out[1]!.body) return null;
+  return out;
+}

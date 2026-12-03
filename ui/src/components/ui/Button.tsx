@@ -13,15 +13,16 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variants: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-accent-foreground border-transparent hover:brightness-[1.08] active:brightness-95 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)]",
-  default: "bg-card text-foreground border-border hover:bg-card-hover hover:border-border-strong active:bg-muted shadow-[0_1px_1px_rgb(0_0_0/0.03)]",
+  primary: "bg-accent text-accent-foreground border-transparent hover:brightness-[1.08] active:brightness-95 shadow-[inset_0_1px_0_rgb(255_255_255/0.12)] disabled:border-border disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100 disabled:shadow-none",
+  default: "bg-card text-foreground border-border hover:bg-card-hover hover:border-border-strong active:bg-muted shadow-xs",
   ghost: "bg-transparent text-foreground border-transparent hover:bg-card-hover active:bg-muted",
   destructive: "bg-card text-destructive-text border-border hover:bg-card-hover hover:border-border-strong active:bg-muted",
 };
 
 const sizes: Record<ButtonSize, string> = {
-  sm: "h-7 px-2.5 text-xs gap-1.5 rounded-md",
-  md: "h-8 px-3 text-13 gap-2 rounded-md",
+  // On a phone every button is a 36px target or more.
+  sm: "h-7 px-2.5 text-xs gap-1.5 rounded-md max-sm:h-9 max-sm:px-3",
+  md: "h-8 px-3 text-13 gap-2 rounded-md max-sm:h-10",
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -45,7 +46,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     >
       {loading ? <Spinner /> : icon ? <span className="shrink-0 opacity-90 [&>svg]:size-3.5 [&>svg]:stroke-[1.75]">{icon}</span> : null}
       {children}
-      {trailing ? <span className="shrink-0 opacity-70">{trailing}</span> : null}
+      {trailing ? <span className="shrink-0">{trailing}</span> : null}
     </button>
   );
 });

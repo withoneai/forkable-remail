@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Rosa Delgado, outside counsel for the Northwind seed round, needs you to choose an option pool structure before she finalizes signature documents. Option 1 is a 10% pre-money pool costing about 1.1 more points of dilution; Option 2 is 8% with a top-up to 10% after the engineering hires, which Northwind may resist.",
-    "ask": "Reply 1 or 2 by noon tomorrow."
+    "ask": "Reply 1 or 2 by noon tomorrow.",
+    "gist": "Rosa needs you to choose between two option pool structures."
   },
   "draft": "Rosa,\n\nHope the rest of your day is going smoothly after this morning's call. I'm weighing the dilution tradeoff against how Northwind is likely to react, and I want to give you a definite answer rather than a rushed one.\n\nYou'll have my pick in writing before your noon deadline tomorrow. If there's anything on Northwind's side that would make Option 2 a harder sell than it looks, I'd welcome your read on that in the meantime.\n\nBest,\nDana",
   "jev": {
@@ -90,5 +91,17 @@
       "output_tokens": 272
     }
   },
-  "judgedModel": "jev-latest"
+  "judgedModel": "jev-latest",
+  "drafts2": {
+    "answers": [
+      {
+        "label": "Option 1, go ahead",
+        "body": "Rosa,\n\nOption 1. Please finalize it with Northwind's counsel.\n\nDana"
+      },
+      {
+        "label": "Option 2, with the top-up",
+        "body": "Rosa,\n\nOption 2. Please finalize it on that basis and flag to me if Northwind pushes back on the top-up commitment before Thursday.\n\nDana"
+      }
+    ]
+  }
 }

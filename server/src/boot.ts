@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import net from "node:net";
 import { dirname, relative, resolve } from "node:path";
 import type pg from "pg";
-import { createDb, ensureDatabase, runMigrations, type Db } from "@rill/core";
+import { createDb, ensureDatabase, runMigrations, type Db } from "@remail/core";
 import type { ServerEnv } from "./config.js";
 
 // Shared by the server entry and the cli: start (or reuse) the embedded
@@ -34,9 +34,9 @@ export interface BootedDatabase {
   stop(): Promise<void>;
 }
 
-const DB_NAME = "rill";
-const PG_USER = "rill";
-const PG_PASSWORD = "rill";
+const DB_NAME = "remail";
+const PG_USER = "remail";
+const PG_PASSWORD = "remail";
 
 function pidRunning(pid: number): boolean {
   try {

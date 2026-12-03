@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
 
-/** The Size setting from design/SPACING.md: multiplies the root font-size via
+/** The Size setting from the type ladder (ui/src/index.css): multiplies the root font-size via
  *  --ui-scale, so every rem value (type ladder, spacing, radii) grows together. */
 export type UiSize = "small" | "default" | "large";
 export const UI_SCALE: Record<UiSize, number> = { small: 0.875, default: 1, large: 1.125 };
-const KEY = "rill.size";
+const KEY = "remail.size";
 const listeners = new Set<() => void>();
 
 function read(): UiSize {

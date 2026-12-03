@@ -1,3 +1,4 @@
+import { plainNote, plainRefusal, scrubInternal } from "./plain.js";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { LedgerRow } from "./api-types.js";
 import type { LedgerLayer } from "./contract.js";
@@ -23,12 +24,14 @@ export function toLedgerRow(r: Row): LedgerRow {
     status: r.status,
     ok: r.ok,
     blockedByGrant: r.blockedByGrant,
-    refusal: r.refusal,
+    // One's code for a refusal ("grant") and the engine's own notes, in plain words for whoever reads the activity list.
+    refusal: plainRefusal(r.refusal),
     engine: r.engine,
     model: r.model,
     ms: r.ms,
-    summary: r.summary,
-    note: r.note,
+    summary: scrubInternal(r.summary),
+    note: plainNote(r.note),
+    refs: r.refs ?? null,
   };
 }
 
@@ -55,6 +58,7 @@ export const ledger: LedgerLayer = {
         summary: row.summary,
         note: row.note,
         costUsd: row.costUsd ?? null,
+        refs: row.refs && Object.keys(row.refs).length ? row.refs : null,
       })
       .returning();
     if (!inserted) throw new Error("ledger insert returned no row");

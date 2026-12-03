@@ -1,10 +1,11 @@
 import type { Context } from "hono";
-import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import {
-  LANES, JEV_HOLD_MS, excludedLabels, normalizeCategories, schema,
+  LANES, JEV_HOLD_MS, handedOffSql, rowHandoffs, moneyStillOpen, shortGoalTitle, excludedLabels, normalizeCategories, schema, unsubscribableThreads,
   type MailHealth,
-  type ApiDraft, type ApiMailbox, type Ctx, type Db, type InboxRow, type Lane, type Mail, type MailboxRow, type SettingsRow, type ThreadRecord, type UserRow, type VipTier,
-} from "@rill/core";
+  type ApiAttachment, type ApiDraft, type ApiMailbox, type Ctx, type Db, type InboxRow, type Lane, type Mail, type MailboxRow, type SettingsRow, type ThreadRecord, type UserRow, type VipTier,
+} from "@remail/core";
+import { ROOT } from "../config.js";
 import { buildCtx, loadSettings } from "../ctx.js";
 import type { AppEnv } from "../deps.js";
 import { notFound } from "../errors.js";
@@ -38,6 +39,8 @@ export async function laneCounts(db: Db, mailboxId: string, off: string[] = []):
       eq(schema.threadState.done, false),
       or(isNull(schema.threadState.snoozedUntil), sql`${schema.threadState.snoozedUntil} <= now()`),
       inReadTabsSql(off),
+      // Handed off to Remail and still being worked: in With Remail, in no lane.
+      sql`not ${handedOffSql(schema.threadState.threadId)}`,
     ))
     .groupBy(schema.threadState.lane);
   const counts = emptyCounts();
@@ -70,6 +73,7 @@ export async function mailHealth(db: Db, mailbox: MailboxRow, settings: Settings
     reconcile: st.reconcile ?? null,
     categories,
     hiddenByTabs,
+    backfill: st.backfill ?? null,
   };
 }
 
@@ -119,7 +123,13 @@ export function toMail(m: MessageRow): Mail {
     labelIds: m.labelIds,
     isFromMe: m.isFromMe,
     messageIdHeader: m.messageIdHeader ?? undefined,
+    ...(m.attachments?.length ? { attachments: m.attachments } : {}),
   };
+}
+
+/** A stored attachment as the browser sees it: the provider's id stays on the server, the URL is the download route. */
+export function toApiAttachments(m: Pick<MessageRow, "id" | "mailboxId" | "attachments">): ApiAttachment[] {
+  return (m.attachments ?? []).map((a) => ({ id: a.id, filename: a.filename, mimeType: a.mimeType, size: a.size, url: `/api/v1/mailboxes/${m.mailboxId}/messages/${encodeURIComponent(m.id)}/attachments/${a.id}` }));
 }
 
 export function toThreadRecord(t: ThreadRow, msgs: MessageRow[]): ThreadRecord {
@@ -145,6 +155,13 @@ export function toApiDraft(d: DraftRow): ApiDraft {
     status: d.status,
     validator: d.validator ?? null,
     updatedAt: d.updatedAt.toISOString(),
+    stale: d.stale,
+    staleMessageId: d.staleMessageId,
+    briefAppearances: d.briefAppearances,
+    options: d.options ?? null,
+    shown: d.shown,
+    cc: d.cc ?? [],
+    bcc: d.bcc ?? [],
   };
 }
 
@@ -158,7 +175,13 @@ export function latestInbound(msgs: MessageRow[]): MessageRow | null {
   return msgs[msgs.length - 1] ?? null;
 }
 
-export interface InboxFilter { lane?: Lane; includeDone?: boolean; threadIds?: string[]; limit?: number; /** excludedLabels() of the tabs that are off. */ off?: string[] }
+export interface InboxFilter {
+  lane?: Lane; includeDone?: boolean; threadIds?: string[]; limit?: number;
+  /** excludedLabels() of the tabs that are off. */
+  off?: string[];
+  /** Keep the order of `threadIds` instead of sorting by priority (the Filed list is newest filed first). */
+  keepOrder?: boolean;
+}
 
 /** Rows for the inbox list: thread_state joined with its thread, latest message, goal, vip and draft flag. */
 export async function inboxRows(db: Db, mailboxId: string, filter: InboxFilter = {}): Promise<InboxRow[]> {
@@ -167,34 +190,47 @@ export async function inboxRows(db: Db, mailboxId: string, filter: InboxFilter =
   if (!filter.includeDone) {
     conds.push(eq(schema.threadState.done, false));
     conds.push(or(isNull(schema.threadState.snoozedUntil), sql`${schema.threadState.snoozedUntil} <= now()`)!);
+    // A thread Remail is working on (handed off) is in With Remail, not in a lane.
+    conds.push(sql`not ${handedOffSql(schema.threadState.threadId)}`);
   }
   if (filter.off?.length) conds.push(inReadTabsSql(filter.off)!);
   if (filter.threadIds) {
     if (filter.threadIds.length === 0) return [];
     conds.push(inArray(schema.threadState.threadId, filter.threadIds));
   }
+  // Your order (core `compareRank`, docs/ORDER.md): a pinned thread first, then in the Goals lane your goal
+  // order above any score, then priority, then your goal order as the tie-break, then the newest message.
+  const goalPos = sql`coalesce(${schema.goals.position}, 2147483647)`;
+  const order = filter.lane === "goals"
+    ? [desc(schema.threadState.pinned), asc(goalPos), desc(schema.threadState.priority), desc(schema.threads.lastMessageAt)]
+    : [desc(schema.threadState.pinned), desc(schema.threadState.priority), asc(goalPos), desc(schema.threads.lastMessageAt)];
   let q = db
     .select({ state: schema.threadState, thread: schema.threads })
     .from(schema.threadState)
     .innerJoin(schema.threads, eq(schema.threads.id, schema.threadState.threadId))
+    .leftJoin(schema.goals, eq(schema.goals.id, schema.threadState.goalId))
     .where(and(...conds))
-    .orderBy(desc(schema.threadState.priority), desc(schema.threads.lastMessageAt))
+    .orderBy(...order)
     .$dynamic();
   if (filter.limit) q = q.limit(filter.limit);
   const rows = await q;
   if (rows.length === 0) return [];
 
   const threadIds = rows.map((r) => r.thread.id);
-  const [msgs, goalRows, vipRows, draftRows, inviteRows] = await Promise.all([
+  // With auto-filing off Remail suggests nothing, so a row says nothing about what it would file.
+  const [mode] = await db.select({ autoFile: schema.settings.autoFile, thresholds: schema.settings.thresholds }).from(schema.settings).where(eq(schema.settings.mailboxId, mailboxId)).limit(1);
+  const filingOff = mode?.autoFile === "off";
+  const [msgs, goalRows, vipRows, draftRows, inviteRows, handoffRows] = await Promise.all([
     db.select().from(schema.messages).where(inArray(schema.messages.threadId, threadIds)).orderBy(desc(schema.messages.date)),
     db.select().from(schema.goals).where(eq(schema.goals.mailboxId, mailboxId)),
     db.select().from(schema.vips).where(eq(schema.vips.mailboxId, mailboxId)),
-    db.select({ threadId: schema.drafts.threadId }).from(schema.drafts)
+    db.select({ threadId: schema.drafts.threadId, status: schema.drafts.status, stale: schema.drafts.stale }).from(schema.drafts)
       .where(and(inArray(schema.drafts.threadId, threadIds), ne(schema.drafts.status, "discarded"))),
     db.select({ threadId: schema.eventThreads.threadId, eventId: schema.eventThreads.eventId, status: schema.events.status, myResponse: schema.events.myResponse })
       .from(schema.eventThreads)
       .innerJoin(schema.events, eq(schema.events.id, schema.eventThreads.eventId))
       .where(inArray(schema.eventThreads.threadId, threadIds)),
+    rowHandoffs(db, threadIds),
   ]);
   // The row shows the other party: the latest inbound message, or the latest one when Dana wrote every message.
   const latest = new Map<string, MessageRow>();
@@ -206,22 +242,36 @@ export async function inboxRows(db: Db, mailboxId: string, filter: InboxFilter =
   for (const [id, m] of anyLatest) if (!latest.has(id)) latest.set(id, m);
   const goals = new Map(goalRows.map((g) => [g.id, g]));
   const vips = new Map(vipRows.map((v) => [v.id, v]));
+  const withFiles = new Set(msgs.filter((m) => (m.attachments ?? []).length > 0).map((m) => m.threadId));
   const withDraft = new Set(draftRows.map((d) => d.threadId));
+  const withStale = new Set(draftRows.filter((d) => d.stale && d.status !== "sent").map((d) => d.threadId));
   const invites = new Map(inviteRows.map((r) => [r.threadId, { eventId: r.eventId, state: (r.status === "cancelled" ? "cancelled" : r.myResponse === "needsAction" ? "pending" : "answered") as "pending" | "answered" | "moved" | "cancelled" }]));
+  // Which rows the list can offer Unsubscribe on: the thread view's own rule, for the whole list in two queries.
+  const canUnsubscribe = await unsubscribableThreads(db, mailboxId, ROOT, mode?.thresholds, rows.map(({ state, thread }) => ({ threadId: thread.id, kind: state.kind, screen: state.screen, latest: latest.get(thread.id) ?? null })));
 
-  return rows.map(({ state, thread }) => toInboxRow(state, thread, latest.get(thread.id) ?? null, {
+  const out = rows.map(({ state, thread }) => toInboxRow(state, thread, latest.get(thread.id) ?? null, {
     goal: state.goalId ? goals.get(state.goalId) ?? null : null,
     vip: state.vipId ? vips.get(state.vipId) ?? null : null,
     hasDraft: withDraft.has(thread.id),
+    draftStale: withStale.has(thread.id),
     invite: invites.get(thread.id) ?? null,
+    filingOff,
+    hasAttachments: withFiles.has(thread.id),
+    canUnsubscribe: canUnsubscribe.has(thread.id),
+    handoff: handoffRows.get(thread.id) ?? null,
   }));
+  if (filter.keepOrder && filter.threadIds) {
+    const at = new Map(filter.threadIds.map((id, i) => [id, i]));
+    out.sort((a, b) => (at.get(a.threadId) ?? 0) - (at.get(b.threadId) ?? 0));
+  }
+  return out;
 }
 
 export function toInboxRow(
   state: StateRow,
   thread: ThreadRow,
   latest: MessageRow | null,
-  extra: { goal: { id: string; title: string } | null; vip: { id: string; name: string; tier: VipTier } | null; hasDraft: boolean; invite?: InboxRow["invite"] },
+  extra: { goal: { id: string; title: string; shortTitle?: string | null; position?: number } | null; vip: { id: string; name: string; tier: VipTier } | null; hasDraft: boolean; draftStale?: boolean; invite?: InboxRow["invite"]; filingOff?: boolean; hasAttachments?: boolean; canUnsubscribe?: boolean; handoff?: InboxRow["handoff"] },
 ): InboxRow {
   const from = latest ? { name: latest.fromName, email: latest.fromEmail } : (thread.participants[0] ?? { name: "", email: "" });
   return {
@@ -236,7 +286,7 @@ export function toInboxRow(
     confidence: state.confidence,
     check: state.check,
     checkReason: state.checkReason,
-    goal: extra.goal ? { id: extra.goal.id, title: extra.goal.title } : null,
+    goal: extra.goal ? { id: extra.goal.id, title: extra.goal.title, shortTitle: shortGoalTitle(extra.goal.title, extra.goal.shortTitle), ...(typeof extra.goal.position === "number" ? { position: extra.goal.position } : {}) } : null,
     vip: extra.vip ? { id: extra.vip.id, name: extra.vip.name, tier: extra.vip.tier } : null,
     kind: state.kind,
     needsReply: state.needsReply,
@@ -249,6 +299,25 @@ export function toInboxRow(
     unread: !!latest && latest.labelIds.includes("UNREAD"),
     invite: extra.invite ?? null,
     followUpDue: state.followUpAt !== null && state.followUpAt.getTime() <= Date.now(),
+    money: state.money,
+    moneyOpen: moneyStillOpen(state),
+    threadPhase: state.threadPhase,
+    done: state.done,
+    doneReason: state.done ? state.doneReason : null,
+    doneAt: state.done && state.doneAt ? state.doneAt.toISOString() : null,
+    autoFile: state.done || extra.filingOff ? null : (state.matterClose ?? state.autoFile),
+    fileHold: state.done || extra.filingOff || !state.matterClose ? null : state.matterHold,
+    filedBy: state.done ? state.filedBy : null,
+    filedAt: state.done && state.filedAt ? state.filedAt.toISOString() : null,
+    keepOpen: Boolean(state.keepOpenMessageId && latest && !latest.isFromMe && state.keepOpenMessageId === latest.id),
+    archived: state.archivedAt !== null,
+    pinned: state.pinned,
+    manualLane: state.manualLane,
+    promised: state.promised && !state.done,
+    draftStale: Boolean(extra.draftStale),
+    hasAttachments: Boolean(extra.hasAttachments),
+    canUnsubscribe: Boolean(extra.canUnsubscribe),
+    handoff: extra.handoff ?? null,
   };
 }
 
@@ -291,4 +360,47 @@ export async function readJson<T>(c: Context<AppEnv>): Promise<T> {
   const text = await c.req.text();
   if (!text.trim()) return {} as T;
   return JSON.parse(text) as T;
+}
+
+/**
+ * Who each thread is with: the last sender who is not the user (their name, else their address), falling back
+ * to another participant when the user wrote every message. Keyed by thread id.
+ */
+export async function otherPartyOf(db: Db, mailboxId: string, threadIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (threadIds.length === 0) return out;
+  const [mailbox] = await db.select({ address: schema.mailboxes.address }).from(schema.mailboxes).where(eq(schema.mailboxes.id, mailboxId)).limit(1);
+  const me = (mailbox?.address ?? "").toLowerCase();
+  const msgs = await db
+    .select({ threadId: schema.messages.threadId, fromName: schema.messages.fromName, fromEmail: schema.messages.fromEmail, isFromMe: schema.messages.isFromMe })
+    .from(schema.messages)
+    .where(inArray(schema.messages.threadId, threadIds))
+    .orderBy(desc(schema.messages.date));
+  for (const m of msgs) {
+    if (out.has(m.threadId) || m.isFromMe || (me !== "" && m.fromEmail.toLowerCase() === me)) continue;
+    out.set(m.threadId, m.fromName || m.fromEmail);
+  }
+  const missing = threadIds.filter((id) => !out.has(id));
+  if (missing.length) {
+    const rows = await db.select({ id: schema.threads.id, participants: schema.threads.participants }).from(schema.threads).where(inArray(schema.threads.id, missing));
+    for (const r of rows) {
+      const p = r.participants.find((x) => x.email && x.email.toLowerCase() !== me);
+      out.set(r.id, p ? p.name || p.email : "");
+    }
+  }
+  return out;
+}
+
+/** The most of a message's HTML Remail keeps (messages.html). The reader is handed exactly the kept string. */
+export const MAIL_HTML_MAX = 400_000;
+export const keptHtml = (h: string) => (h.length > MAIL_HTML_MAX ? h.slice(0, MAIL_HTML_MAX) : h);
+
+/**
+ * The HTML the reader shows for a stored message: its kept text/html part, or for the sample a raw body that is HTML.
+ * The thread HTML route and the image route both read through this, so they number pictures in the same document.
+ */
+export function storedHtml(mailbox: { source: string }, m: { html: string | null; rawBody: string | null }): string | null {
+  if (m.html) return m.html;
+  if (mailbox.source === "sample" && m.rawBody && /^\s*<(html|!doctype|body|div|p)/i.test(m.rawBody)) return m.rawBody;
+  return null;
 }

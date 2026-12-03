@@ -4,7 +4,7 @@ import { and, asc, desc, eq } from "drizzle-orm";
 import {
   agents, assistant, localWriter, newId, oneWriter, schema, writer,
   type ApiChat, type ApiChatMessage, type ChatMessageInput, type ChatStreamEvent, type Ctx, type Writer,
-} from "@rill/core";
+} from "@remail/core";
 import type { AppEnv } from "../deps.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import { detectedEngines } from "./engines.js";
@@ -17,8 +17,10 @@ function toApiChat(c: typeof schema.chats.$inferSelect): ApiChat {
 }
 
 function toApiChatMessage(m: typeof schema.chatMessages.$inferSelect): ApiChatMessage {
+  // Citations stored before `from` and `lastMessageAt` existed still answer with both (empty until filled below).
+  const blocks = m.blocks.citations ? { ...m.blocks, citations: m.blocks.citations.map((c) => ({ ...c, from: c.from ?? "", lastMessageAt: c.lastMessageAt ?? "" })) } : m.blocks;
   return {
-    id: m.id, chatId: m.chatId, role: m.role, content: m.content, blocks: m.blocks,
+    id: m.id, chatId: m.chatId, role: m.role, content: m.content, blocks,
     engine: m.engine, model: m.model, createdAt: m.createdAt.toISOString(),
   };
 }

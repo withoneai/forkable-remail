@@ -25,7 +25,9 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
         "inline-flex shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-100",
         "hover:bg-card-hover hover:text-foreground active:bg-muted disabled:pointer-events-none disabled:opacity-45",
         active && "bg-muted text-foreground",
-        size === "sm" ? "size-6 [&>svg]:size-3.5 [&>svg]:stroke-[1.75]" : "size-7 [&>svg]:size-[16px] [&>svg]:stroke-[1.75]",
+        size === "sm" ? "size-6 [&>svg]:size-3.5 [&>svg]:stroke-[1.75]" : "size-7 [&>svg]:size-4 [&>svg]:stroke-[1.75]",
+        // Touch screens: a 40px target, the icon keeps its size.
+        "max-sm:size-10",
         className,
       )}
       {...rest}

@@ -2,13 +2,13 @@
 // accounts and an Outlook become three mailboxes, each calendar pairs with
 // its own account, calendar calls run on the mailbox's calendar connection,
 // an account that leaves the grant pauses and comes back, and a new account
-// starts from the first mailbox's settings. A stubbed grant, no network, no
-// keys. Needs the embedded Postgres Rill already runs (~/.rill/db), into a
+// starts from the first mailbox's settings (but runs its own setup screen). A stubbed grant, no network, no
+// keys. Needs the embedded Postgres Remail already runs (~/.remail/db), into a
 // scratch database dropped at the end.
 // Run: pnpm exec tsx scripts/smoke-multi-account.ts
 import pg from "pg";
 import { and, eq } from "drizzle-orm";
-import { calendar, createDb, ensureDatabase, newId, runMigrations, schema } from "@rill/core";
+import { calendar, createDb, ensureDatabase, newId, runMigrations, schema } from "@remail/core";
 import type { OneConnectClient } from "@withone/connect/server";
 import { loadEnv } from "../src/config.js";
 import { onConnected, pairCalendars } from "../src/connect.js";
@@ -22,8 +22,8 @@ function check(name: string, ok: boolean, detail?: string) {
   if (!ok) failures++;
 }
 
-const PG = process.env.SMOKE_PG ?? "postgres://rill:rill@127.0.0.1:55439";
-const NAME = `rill_smoke_multi_${Date.now()}`;
+const PG = process.env.SMOKE_PG ?? "postgres://remail:remail@127.0.0.1:55439";
+const NAME = `remail_smoke_multi_${Date.now()}`;
 await ensureDatabase(`${PG}/postgres`, NAME);
 const { db, pool } = createDb(`${PG}/${NAME}`);
 await runMigrations(db);
@@ -126,7 +126,8 @@ try {
   check("account A keeps the same mailbox", a2?.id === a?.id && a2?.status === "active");
   check("the new account gets its own mailbox", !!d && d.address === "side@gmail.example", d?.address ?? "none");
   const [ds] = d ? await db.select().from(schema.settings).where(eq(schema.settings.mailboxId, d.id)) : [];
-  check("the new account starts from the first mailbox's settings, so it skips the wizard", ds?.onboarded === true && ds.timezone === "Asia/Qatar", `${ds?.onboarded} ${ds?.timezone}`);
+  // Goals and VIPs are per account, so the new account gets its own setup screen (docs/ONBOARDING.md); the rest is copied.
+  check("the new account starts from the first mailbox's settings, and gets its own setup screen", ds?.onboarded === false && ds.timezone === "Asia/Qatar", `${ds?.onboarded} ${ds?.timezone}`);
   check("the new account never takes another address's calendar", d?.calendarConnectionKey == null, d?.calendarConnectionKey ?? "null");
 
   // 4. B is granted again with the same connection: the paused mailbox comes back.

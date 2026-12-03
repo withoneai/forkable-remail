@@ -1,7 +1,9 @@
+import { activity } from "../../activity.js";
 import type { Ctx, CalendarProvider, EventPatch } from "../../contract.js";
 import { linkBlock, providerOf } from "../../conferencing.js";
 import { one } from "../../one.js";
 import type { CalendarEvent, CalendarRecord, FreeBusySlot, RsvpResponse } from "../../types.js";
+import { calendarName, eventName } from "../naming.js";
 import { calendarFromGraph, eventFromGraph, freeBusyFromGraph, graphTime, type GraphCalendar, type GraphEvent, type GraphScheduleInformation } from "./calendarMappers.js";
 
 // The Outlook Calendar CalendarProvider (Microsoft Graph, through One's
@@ -50,7 +52,7 @@ function attendeesBody(list: { email: string; name?: string | null }[]) {
   return list.map((a) => ({ emailAddress: { address: a.email, ...(a.name ? { name: a.name } : {}) }, type: "required" }));
 }
 
-/** The event as Rill has it with the patch applied: the sample's answer, and the fallback when Graph answers without a body. */
+/** The event as Remail has it with the patch applied: the sample's answer, and the fallback when Graph answers without a body. */
 function applied(cur: CalendarEvent, patch: EventPatch): CalendarEvent {
   return {
     ...cur,
@@ -60,7 +62,7 @@ function applied(cur: CalendarEvent, patch: EventPatch): CalendarEvent {
     start: patch.start ?? cur.start, end: patch.end ?? cur.end, timeZone: patch.timeZone ?? cur.timeZone, allDay: patch.allDay ?? cur.allDay,
     attendees: patch.attendees ?? cur.attendees,
     status: patch.status ?? cur.status,
-    joinUrl: patch.conferencing === "teams" ? "https://teams.microsoft.com/l/meetup-join/sample-rill" : patch.conferencing === null ? (patch.link?.url ?? null) : cur.joinUrl,
+    joinUrl: patch.conferencing === "teams" ? "https://teams.microsoft.com/l/meetup-join/sample-remail" : patch.conferencing === null ? (patch.link?.url ?? null) : cur.joinUrl,
     updated: new Date().toISOString(),
   };
 }
@@ -91,6 +93,7 @@ export const outlookCalendar: CalendarProvider = {
 
   async listEvents(ctx, calendarId, opts) {
     const self = selfEmailOf(ctx);
+    const named = await calendarName(ctx, calendarId);
     const events: CalendarEvent[] = [];
     let skip = 0;
     // calendarView expands recurring series into single instances, the way Google's singleEvents does; pages ride on $skip.
@@ -104,7 +107,8 @@ export const outlookCalendar: CalendarProvider = {
         path: A.calendarView.path,
         pathParams: { userId: "me", calendarId },
         query: { startDateTime: opts.from, endDateTime: opts.to, $top: "100", ...(skip ? { $skip: String(skip) } : {}) },
-        summary: `Read ${calendarId} for the week`,
+        summary: activity.readCalendar(named.name),
+        refs: named.refs,
         fixture: () => ({ events: [], more: false }),
         pick: (d) => ({ events: (d?.value ?? []).map((e) => eventFromGraph(e, calendarId, self)).filter((e): e is CalendarEvent => e !== null), more: Boolean(d?.["@odata.nextLink"]) }),
       });
@@ -117,6 +121,7 @@ export const outlookCalendar: CalendarProvider = {
 
   async getEvent(ctx, calendarId, eventId) {
     const self = selfEmailOf(ctx);
+    const named = await eventName(ctx, calendarId, eventId);
     return one.call<GraphEvent, CalendarEvent | null>(ctx, {
       platform: "outlook-calendar",
       action: "events-get",
@@ -125,7 +130,8 @@ export const outlookCalendar: CalendarProvider = {
       method: A.eventsGet.method,
       path: A.eventsGet.path,
       pathParams: { calendarId, eventId },
-      summary: `Read event ${eventId}`,
+      summary: activity.readEvent(named.title),
+      refs: named.refs,
       fixture: () => null,
       pick: (d) => eventFromGraph(d, calendarId, self),
     });
@@ -136,6 +142,7 @@ export const outlookCalendar: CalendarProvider = {
     const verb = RSVP_ACTION[response as keyof typeof RSVP_ACTION];
     if (!verb) throw new Error(`Outlook has no RSVP for "${response}"`);
     const action = A[verb];
+    const named = await eventName(ctx, calendarId, eventId);
     await one.call<unknown, void>(ctx, {
       platform: "outlook-calendar",
       action: verb,
@@ -145,7 +152,8 @@ export const outlookCalendar: CalendarProvider = {
       path: action.path,
       pathParams: { calendarId, eventId },
       body: { SendResponse: true, ...(note ? { Comment: note } : {}) },
-      summary: `RSVP ${response} to event ${eventId}`,
+      summary: activity.rsvp(response, named.title),
+      refs: named.refs,
       fixture: () => undefined,
       pick: () => undefined,
     });
@@ -175,7 +183,7 @@ export const outlookCalendar: CalendarProvider = {
       start: new Date(input.start).toISOString(), end: new Date(input.end).toISOString(), timeZone: input.timeZone, allDay: false, status: "confirmed",
       organizer: { name: null, email: self },
       attendees: [{ name: null, email: self, self: true, organizer: true, response: "accepted" }, ...input.attendees.map((email) => ({ name: input.attendeeNames?.[email] ?? null, email, self: false, organizer: false, response: "needsAction" as const }))],
-      joinUrl: teams ? "https://teams.microsoft.com/l/meetup-join/sample-rill" : input.link?.url ?? null, myResponse: "accepted", updated: new Date().toISOString(),
+      joinUrl: teams ? "https://teams.microsoft.com/l/meetup-join/sample-remail" : input.link?.url ?? null, myResponse: "accepted", updated: new Date().toISOString(),
     });
     const created = await one.call<GraphEvent, CalendarEvent>(ctx, {
       platform: "outlook-calendar",
@@ -190,7 +198,7 @@ export const outlookCalendar: CalendarProvider = {
       fixture: sample,
       pick: (d) => eventFromGraph(d, calendarId, self) ?? sample(),
     });
-    // Rill wrote the times in UTC; the event keeps the zone it was made in for display.
+    // Remail wrote the times in UTC; the event keeps the zone it was made in for display.
     return { ...created, timeZone: input.timeZone };
   },
 
@@ -289,6 +297,7 @@ export const outlookCalendar: CalendarProvider = {
   },
 
   async watch(ctx, calendarId, webhookUrl) {
+    const named = await calendarName(ctx, calendarId);
     return one.call<{ id?: string; expirationDateTime?: string }, { channelId: string; expiresAt: string }>(ctx, {
       platform: "outlook-calendar",
       action: "subscriptions-create",
@@ -297,7 +306,8 @@ export const outlookCalendar: CalendarProvider = {
       method: A.subscriptionsCreate.method,
       path: A.subscriptionsCreate.path,
       body: { changeType: "created,updated,deleted", notificationUrl: webhookUrl, resource: `me/calendars/${calendarId}/events`, expirationDateTime: new Date(Date.now() + 3 * 864e5).toISOString() },
-      summary: `Watch ${calendarId} for changes`,
+      summary: activity.watchCalendar(named.name),
+      refs: named.refs,
       fixture: () => ({ channelId: "fixture-subscription", expiresAt: new Date(Date.now() + 3 * 864e5).toISOString() }),
       pick: (d) => ({ channelId: d?.id ?? "unknown", expiresAt: d?.expirationDateTime ?? new Date().toISOString() }),
     });
@@ -312,7 +322,7 @@ export const outlookCalendar: CalendarProvider = {
       method: A.subscriptionsDelete.method,
       path: A.subscriptionsDelete.path,
       pathParams: { subscriptionId: channelId },
-      summary: `Stop subscription ${channelId}`,
+      summary: activity.stopWatch(),
       fixture: () => undefined,
       pick: () => undefined,
     });

@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { schema, type Ctx, type MailboxRow, type SettingsRow, type UserRow } from "@rill/core";
+import { desktopNotify, notifyOf, schema, type Ctx, type MailboxEvent, type MailboxRow, type SettingsRow, type UserRow } from "@remail/core";
 import type { CoreDeps } from "./deps.js";
 
 /** The settings row for a mailbox, created with defaults when missing. */
@@ -22,6 +22,29 @@ export async function buildCtx(deps: CoreDeps, mailbox: MailboxRow, user: UserRo
     settings: s,
     oneConnect: deps.oneConnect,
     env: deps.env,
-    emit: (event) => deps.hub.emit(mailbox.id, event),
+    emit: (event) => {
+      deps.hub.emit(mailbox.id, event);
+      desktop(deps, s, event);
+    },
   };
+}
+
+/**
+ * The desktop side of the two events that are worth an interruption: a brief
+ * that was just written and a VIP who needs you now. Only when Remail runs on
+ * the user's own machine and settings.notify.desktop is on. Never throws.
+ */
+function desktop(deps: CoreDeps, settings: SettingsRow, event: MailboxEvent): void {
+  if (event.type !== "urgent" && event.type !== "brief_ready") return;
+  notifyDesktop(deps, settings, event.title, event.body);
+}
+
+/** A desktop notification, when Remail runs locally and the user turned them on. A no-op otherwise. Never throws. */
+export function notifyDesktop(deps: CoreDeps, settings: SettingsRow, title: string, body: string): void {
+  if (!deps.env.LOCAL || !notifyOf(settings).desktop) return;
+  try {
+    (deps.notifier ?? desktopNotify)(title, body);
+  } catch {
+    // a notification is a nicety
+  }
 }

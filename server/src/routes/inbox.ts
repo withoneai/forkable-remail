@@ -1,14 +1,15 @@
 import { Hono } from "hono";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import {
-  LANES, calendar, excludedLabels, getMailProvider, normalizeCategories, schema, sync,
+compareRank, rankOf, plainRule, otherThreadsOfSender, unsubscribeAllowed, unsubscribeHint, unsubscribeThread, type UnsubscribeResponse, matterSiblings,   DONE_REASON, LANES, calendar, closing, handoff, excludedLabels, getMailProvider, normalizeCategories, schema, sync,
   type AllInboxResponse, type ApiMessage, type InboxResponse, type Judgment, type Lane, type ThreadAction, type ThreadHtmlResponse, type ThreadResponse, type VipTier,
-} from "@rill/core";
+} from "@remail/core";
 import type { AppEnv } from "../deps.js";
 import { badRequest, notFound } from "../errors.js";
 import { loadSettings } from "../ctx.js";
 import { currentUser } from "../session.js";
-import { inboxRowFor, inboxRows, laneCounts, latestInbound, loadMailboxCtx, mailHealth, loadThread, readJson, threadMessages, toApiDraft } from "./lib.js";
+import { neverFileSendersOf } from "./closing.js";
+import { inboxRowFor, inboxRows, laneCounts, latestInbound, loadMailboxCtx, mailHealth, loadThread, readJson, storedHtml, keptHtml, threadMessages, toApiDraft, toApiAttachments } from "./lib.js";
 
 export const inboxRoutes = new Hono<AppEnv>();
 
@@ -56,8 +57,8 @@ inboxRoutes.get("/inbox/all", async (c) => {
     return { rows: rows.map((r) => ({ ...r, mailbox: tag })), counts, judging, syncing: deps.scheduler.isSyncing(m.id) };
   }));
   const counts = Object.fromEntries(LANES.map((l) => [l, per.reduce((n, p) => n + (p.counts[l] ?? 0), 0)])) as Record<Lane, number>;
-  // The same order each mailbox uses on its own: priority, then the newest message.
-  const rows = per.flatMap((p) => p.rows).sort((a, b) => b.priority - a.priority || b.lastMessageAt.localeCompare(a.lastMessageAt));
+  // The same order each mailbox uses on its own (core `compareRank`): pins, your goal order, priority, the newest message.
+  const rows = per.flatMap((p) => p.rows).sort((a, b) => compareRank(rankOf(a), rankOf(b)));
   const body: AllInboxResponse = {
     rows,
     counts,
@@ -120,6 +121,7 @@ inboxRoutes.get("/mailboxes/:id/threads/:threadId", async (c) => {
     subject: m.subject,
     body: m.body,
     isFromMe: m.isFromMe,
+    attachments: toApiAttachments(m),
     screen: latest && m.id === latest.id ? state.screen : "pass",
   }));
 
@@ -132,6 +134,7 @@ inboxRoutes.get("/mailboxes/:id/threads/:threadId", async (c) => {
       probabilities: j.probabilities ?? undefined, model: j.model,
     })),
     rule: state.rule,
+    ruleText: plainRule(state.rule),
     judgedBy: state.judgedBy,
     ask: state.ask,
     draft: draftRow ? toApiDraft(draftRow) : null,
@@ -143,6 +146,10 @@ inboxRoutes.get("/mailboxes/:id/threads/:threadId", async (c) => {
       threadsWithThem,
     },
     invite,
+    matter: await matterSiblings(ctx, thread.id).catch(() => null),
+    // Offered only on mail judged a newsletter or automated, never on a person's.
+    unsubscribe: unsubscribeHint(latest, latest ? await unsubscribeAllowed(ctx, thread.id, latest.id) : false),
+    handoff: await handoff.live(db, thread.id),
   };
   return c.json(body);
 });
@@ -156,8 +163,8 @@ inboxRoutes.get("/mailboxes/:id/threads/:threadId/html", async (c) => {
   const html: Record<string, string> = {};
   const missing: typeof msgs = [];
   for (const m of msgs) {
-    if (m.html) html[m.id] = m.html;
-    else if (mailbox.source === "sample" && m.rawBody && /^\s*<(html|!doctype|body|div|p)/i.test(m.rawBody)) html[m.id] = m.rawBody;
+    const stored = storedHtml(mailbox, m);
+    if (stored) html[m.id] = stored;
     else missing.push(m);
   }
   // Only Gmail's own text/html part counts. Fetched once per thread, kept in messages.html.
@@ -166,8 +173,10 @@ inboxRoutes.get("/mailboxes/:id/threads/:threadId/html", async (c) => {
     for (const m of missing) {
       const h = fetched[m.gmailId];
       if (!h) continue;
-      html[m.id] = h;
-      await db.update(schema.messages).set({ html: h.length > 400_000 ? h.slice(0, 400_000) : h }).where(eq(schema.messages.id, m.id));
+      // The reader gets exactly what is kept, so it and the image route number the same document.
+      const kept = keptHtml(h);
+      html[m.id] = kept;
+      await db.update(schema.messages).set({ html: kept }).where(eq(schema.messages.id, m.id));
     }
   }
   const body: ThreadHtmlResponse = { html };
@@ -185,22 +194,28 @@ inboxRoutes.post("/mailboxes/:id/threads/:threadId/actions", async (c) => {
   const now = new Date();
 
   switch (action.action) {
-    case "done": {
-      await db.update(schema.threadState).set({ done: true, doneReason: "Marked done", updatedAt: now }).where(where);
-      if (mailbox.source === "live" && ctx.settings.applyLabels) {
-        try {
-          const mail = getMailProvider(ctx.mailbox.mailProvider);
-          const labelId = await mail.ensureLabel(ctx, "Rill/Done");
-          await mail.modifyThreadLabels(ctx, thread.gmailId, [labelId], []);
-        } catch (err) {
-          // The ledger has the row; the user's action still stands.
-          console.log(`[rill] label skipped: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
+    case "done":
+      // Done archives for real (settings.archiveOnDone): one provider call takes it out of the inbox.
+      await closing.markDone(ctx, thread.id, { reason: DONE_REASON.you });
+      // Done on a thread that came back from a hand-off clears it (docs/HANDOFF.md).
+      await handoff.onThreadDone(ctx, thread.id);
       break;
-    }
     case "undo":
-      await db.update(schema.threadState).set({ done: false, doneReason: null, snoozedUntil: null, updatedAt: now }).where(where);
+      // Reopens, puts the thread back in the inbox when it was archived, and keeps Remail from filing it again.
+      await closing.undo(ctx, thread.id);
+      // `always`: and never file this sender's mail again (a sender rule, listed with the sender lanes).
+      if (action.always) await neverFileSendersOf(ctx, [thread.id]);
+      break;
+    case "unsubscribe":
+      await unsubscribeThread(ctx, thread.id, c.get("deps").unsubscribeIo);
+      break;
+    case "pin":
+      // A pin is the user saying "do not lose this": it is no longer a filing candidate either.
+      await db.update(schema.threadState).set({ pinned: true, autoFile: null, updatedAt: now }).where(where);
+      break;
+    case "unpin":
+      await db.update(schema.threadState).set({ pinned: false, updatedAt: now }).where(where);
+      await sync.redecide(ctx, { threadIds: [thread.id] });
       break;
     case "snooze": {
       const until = new Date(action.until);
@@ -215,10 +230,11 @@ inboxRoutes.post("/mailboxes/:id/threads/:threadId/actions", async (c) => {
     case "screen_out": {
       if (!latest) throw badRequest("This thread has no sender to screen");
       const status = action.action === "let_in" ? "let_in" : "screened_out";
+      // Letting a sender in also ends an "unsubscribed" rule: it is listed only while the sender is screened out.
       await db.insert(schema.senders)
         .values({ mailboxId: mailbox.id, email: latest.fromEmail, name: latest.fromName, status })
-        .onConflictDoUpdate({ target: [schema.senders.mailboxId, schema.senders.email], set: { status, name: latest.fromName } });
-      await sync.redecide(ctx);
+        .onConflictDoUpdate({ target: [schema.senders.mailboxId, schema.senders.email], set: { status, name: latest.fromName, ...(status === "let_in" ? { unsubscribedAt: null } : {}) } });
+      await sync.redecide(ctx, { sender: latest.fromEmail });
       break;
     }
     case "add_vip": {
@@ -227,15 +243,28 @@ inboxRoutes.post("/mailboxes/:id/threads/:threadId/actions", async (c) => {
       const existing = await db.select({ id: schema.vips.id }).from(schema.vips)
         .where(and(eq(schema.vips.mailboxId, mailbox.id), eq(schema.vips.matchKind, "address"), eq(schema.vips.match, latest.fromEmail)));
       if (existing.length === 0) {
-        const { newId } = await import("@rill/core");
+        const { newId } = await import("@remail/core");
         await db.insert(schema.vips).values({ id: newId("vip"), mailboxId: mailbox.id, name: latest.fromName || latest.fromEmail, matchKind: "address", match: latest.fromEmail, tier });
       }
       await sync.redecide(ctx);
       break;
     }
     case "move": {
-      if (!(LANES as readonly string[]).includes(action.lane)) throw badRequest(`Unknown lane "${String(action.lane)}"`);
-      await db.update(schema.threadState).set({ lane: action.lane, rule: "manual", updatedAt: now }).where(where);
+      // A sticky move: the lane is remembered on the thread and the policy keeps it there. null hands it back.
+      const to = action.lane;
+      if (to !== null && (!(LANES as readonly string[]).includes(to) || to === "screener")) throw badRequest(`You cannot move a thread to "${String(to)}"`);
+      await db.update(schema.threadState).set({ manualLane: to, manualLaneAt: to === null ? null : now, updatedAt: now }).where(where);
+      if (action.always) {
+        if (!latest || latest.isFromMe) throw badRequest("This thread has no sender to remember a lane for");
+        await db.insert(schema.senders)
+          .values({ mailboxId: mailbox.id, email: latest.fromEmail, name: latest.fromName, laneOverride: to, laneOverrideAt: to === null ? null : now })
+          .onConflictDoUpdate({ target: [schema.senders.mailboxId, schema.senders.email], set: { laneOverride: to, laneOverrideAt: to === null ? null : now } });
+        // The sender's other threads follow now, not at some later re-decide. This thread too, whoever wrote on it.
+        await sync.redecide(ctx, { sender: latest.fromEmail });
+        await sync.redecide(ctx, { threadIds: [thread.id] });
+      } else {
+        await sync.redecide(ctx, { threadIds: [thread.id] });
+      }
       break;
     }
     default:
@@ -246,3 +275,20 @@ inboxRoutes.post("/mailboxes/:id/threads/:threadId/actions", async (c) => {
   return c.json(row);
 });
 
+
+// Unsubscribe from the sender of a thread: one click when the sender offers it over https, else a mailto draft
+// the user sends, else the https link to open. Then the sender is screened out and the thread is done.
+inboxRoutes.post("/mailboxes/:id/threads/:threadId/unsubscribe", async (c) => {
+  const { ctx, mailbox, db } = await loadMailboxCtx(c);
+  const thread = await loadThread(db, mailbox.id, c.req.param("threadId"));
+  const res = await unsubscribeThread(ctx, thread.id, c.get("deps").unsubscribeIo);
+  // The sender is screened out now, so their open threads all sit in Other. The ones the list still shows there
+  // (this one and pinned ones left out) are what "file the other N too" would send to POST /lanes/other/done.
+  let otherThreadIds: string[] = [];
+  if (res.ok && !res.senderKept && res.sender.email) {
+    const off = excludedLabels(normalizeCategories(ctx.settings.mailCategories));
+    otherThreadIds = otherThreadsOfSender(await inboxRows(db, mailbox.id, { lane: "other", off }), res.sender.email, thread.id);
+  }
+  const body: UnsubscribeResponse = { ...res, otherThreadIds, row: await inboxRowFor(db, mailbox.id, thread.id) };
+  return c.json(body);
+});

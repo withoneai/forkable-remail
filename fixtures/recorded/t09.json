@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Omar Farouk confirms his Thursday 10am onsite interview and expects a 30-minute closing conversation with you. He has a competing offer with a Friday deadline and wants you to know now.",
-    "ask": "Tell him if you want anything prepared for the closing conversation."
+    "ask": "Tell him if you want anything prepared for the closing conversation.",
+    "gist": "Omar confirmed Thursday's onsite and has a competing offer."
   },
   "draft": "Hi Omar,\n\nGlad Thursday works, and 9:45 at the office is perfect. Nothing to prepare for our 30 minutes. Those are exactly the questions I'd like to dig into, so come with as many as you have.\n\nI'm glad you flagged the Friday deadline. I can't promise anything on timing until I've talked with Marcus and the team, but we'll keep it in mind as we plan the day.\n\nLooking forward to meeting you.\n\nBest,\nDana",
   "jev": {

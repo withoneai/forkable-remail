@@ -1,7 +1,7 @@
 // Streams a chat reply over POST + SSE. EventSource cannot carry a POST body,
 // so this reads the fetch response body itself and splits it on blank lines
 // the way the server's `hono/streaming` writes frames.
-import type { ChatContextInput, ChatStreamEvent } from "@rill/core/api-types";
+import type { ChatContextInput, ChatStreamEvent } from "@remail/core/api-types";
 import { API_BASE } from "./api";
 
 export interface ChatMessageBody {

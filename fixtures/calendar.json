@@ -767,6 +767,36 @@
         }
       ],
       "joinUrl": "https://meet.google.com/abc-defg-hij"
+    },
+    {
+      "id": "e25",
+      "calendarId": "cal1",
+      "title": "Seed round call with Grace",
+      "when": {
+        "day": 1,
+        "at": "10:00"
+      },
+      "durationMinutes": 30,
+      "timeZone": "America/Los_Angeles",
+      "organizer": {
+        "name": "Dana Reyes",
+        "email": "dana@acme.com"
+      },
+      "attendees": [
+        {
+          "name": "Dana Reyes",
+          "email": "dana@acme.com",
+          "self": true,
+          "organizer": true,
+          "response": "accepted"
+        },
+        {
+          "name": "Grace Lindqvist",
+          "email": "grace@lindqvist.me",
+          "response": "accepted"
+        }
+      ],
+      "joinUrl": "https://meet.google.com/qrs-tuvw-xyz"
     }
   ]
 }

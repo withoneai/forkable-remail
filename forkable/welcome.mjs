@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Rill's welcome: the R mark and the next steps for a fresh fork.
+// Remail's welcome: the R mark and the next steps for a fresh fork.
 //
 // `npm create forkable` runs this after the keyless demo (forkable.json
 // names it as "welcome") and passes --dir <the new folder>. Inside a fork,
@@ -55,7 +55,7 @@ const visible = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
 // ---- the mark -----------------------------------------------------------
 
-// Rill's R (R_BOWL_CAPSULE in the Forkable letter system): the solid stem,
+// Remail's R (R_BOWL_CAPSULE in the Forkable letter system): the solid stem,
 // bowl and leg as half blocks, the hairline halo as braille, all in the
 // one accent like the real mark. Rendered from its own geometry at 24 columns.
 const MARK = [
@@ -88,15 +88,14 @@ const forkable = readJson("forkable.json");
 const who = profile();
 const dir = arg("dir");
 const pm = arg("pm") ?? "pnpm";
-const name = forkable.name ?? pkg.name ?? "rill";
-const title = name === "rill" ? "Rill" : `${name}`;
+const name = forkable.name ?? pkg.name ?? "remail";
+const title = name === "remail" ? "Remail" : `${name}`;
 const ui = "http://localhost:5180";
-const serverPort = process.env.RILL_PORT || "51789";
 
 const beside = [
   "",
   "",
-  `${bold(lime(title))}${name === "rill" ? "" : dim("  forked from Rill")}`,
+  `${bold(lime(title))}${name === "remail" ? "" : dim("  forked from Remail")}`,
   "Your goals and your VIPs",
   "decide what you see first.",
   "",
@@ -122,10 +121,10 @@ const steps = [
   [
     "Connect your own Gmail",
     [
-      `Open ${bold(`${ui}/setup/connect`)} while ${pm} dev runs.`,
-      `It walks you through a Connect app in the One dashboard.`,
-      `Redirect URI  ${lime(`http://localhost:${serverPort}/api/one/callback`)}`,
-      dim("The values stay on this machine, out of git."),
+      lime(`${cd}${pm} connect`),
+      `One command makes your Connect app. You approve it in the browser.`,
+      `Then paste its two secrets at ${bold(`${ui}/setup/connect`)}.`,
+      dim("The secrets stay in your Keychain, out of git."),
     ],
   ],
   [
@@ -133,7 +132,7 @@ const steps = [
     [
       `${lime("INBOX.md")}          lanes and rules in plain English`,
       `${lime("local/profile.md")}  who this fork is for, and where`,
-      `${lime("agents/rill.md")}    what the agent does, and what it never does`,
+      `${lime("agents/remail.md")}    what the agent does, and what it never does`,
       `${lime("AGENTS.md")}         point Claude Code or Codex here before changing code`,
     ],
   ],
@@ -172,7 +171,7 @@ async function main() {
     for (const b of body) out.write(`     ${b}\n`);
     out.write("\n");
   });
-  out.write(`  ${dim(`Print this again with ${pm} welcome. More at https://rill.forkable.dev`)}\n\n`);
+  out.write(`  ${dim(`Print this again with ${pm} welcome. More at https://remail.forkable.dev`)}\n\n`);
 }
 
 main();

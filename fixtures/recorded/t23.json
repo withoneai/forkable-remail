@@ -1,7 +1,7 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Seed Signals' October newsletter says median seed rounds rose to $3.4M while deal counts fell about 15%. Term sheets now take a median 41 days, pro rata rights are common, and 10% option pools remain the usual ask.",
+    "summary": "Seed Signals' {{date:monthStart-1:M}} round-up says median seed rounds rose to $3.4M while deal counts fell about 15%. Term sheets now take a median 41 days, pro rata rights are common, and 10% option pools remain the usual ask.",
     "ask": null
   },
   "jev": {

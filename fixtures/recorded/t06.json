@@ -1,8 +1,9 @@
 {
   "writerModel": "claude-sonnet-5-5",
   "summary": {
-    "summary": "Riley Chen needs a decision today, before the Half Moon Bay venue releases both offsite dates at 5pm. Option A is Nov 13 to 14, which Riley recommends, though Jordan would miss the first morning. Option B is Nov 20 to 21, which works for everyone but costs 18% more during the week before Thanksgiving.",
-    "ask": "Reply A or B so Riley can book today."
+    "summary": "Riley Chen needs a decision today, before the Half Moon Bay venue releases both offsite dates at 5pm. Option A is {{dates:wd4+14:1:Md}}, which Riley recommends, though Jordan would miss the first morning. Option B is {{dates:wd4+21:1:Md}}, which works for everyone but costs 18% more.",
+    "ask": "Reply A or B so Riley can book today.",
+    "gist": "Riley needs you to pick one of two offsite dates today."
   },
   "draft": "Thanks for wrangling the venue on such short notice, I know it's a lot of moving pieces.\n\nBefore I give you a final answer, one quick question: is anything planned for the first morning that Jordan would need to be in the room for, like a session he's leading? If not, that makes the call much easier. Please hold off on booking until you hear back from me.\n\nTalk soon,\nDana",
   "jev": {
@@ -90,5 +91,17 @@
       "output_tokens": 271
     }
   },
-  "judgedModel": "jev-latest"
+  "judgedModel": "jev-latest",
+  "drafts2": {
+    "answers": [
+      {
+        "label": "A, the earlier dates",
+        "body": "Riley,\n\nA. Please book it.\n\nDana"
+      },
+      {
+        "label": "B, everyone together",
+        "body": "Riley,\n\nB, please. I'd rather have everyone there from the start, and the extra cost is fine.\n\nDana"
+      }
+    ]
+  }
 }

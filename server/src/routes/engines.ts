@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
-import { one, schema, writer, type EngineOption, type EnginesResponse } from "@rill/core";
+import { one, schema, writer, type EngineOption, type EnginesResponse } from "@remail/core";
 import { buildCtx } from "../ctx.js";
 import type { AppEnv, Deps } from "../deps.js";
 import { currentUser } from "../session.js";

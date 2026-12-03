@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ApiEvent } from "@rill/core/api-types";
-import { addDays, dayKey, fmtTime, fmtTimeTiny, utcDayToLocalWindow, utcKey } from "@/lib/calendarLayout";
+import type { ApiEvent } from "@remail/core/api-types";
+import { addDays, dayKey, fmtTime, fmtTimeShort, utcDayToLocalWindow, utcKey } from "@/lib/calendarLayout";
 import { cn } from "@/lib/utils";
 
 const LINE_PX = 20;
@@ -18,7 +18,7 @@ function keysOf(e: ApiEvent, tz: string): string[] {
 }
 
 /**
- * Month view, after Notion Calendar's: a quiet grid, the date top left (today
+ * Month view: a quiet grid, the date top left (today
  * in the accent pill, other months dimmed), all-day events as tinted bars,
  * timed events as one line with the time on the right, then "N more".
  * Clicking an event opens its card, the date or "N more" opens that day, and
@@ -88,7 +88,7 @@ export function MonthGrid({ month, days, events, tz, selectedId, onPick, onOpenD
                   title="Open this day"
                   className={cn(
                     "tnum inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-11 font-medium transition-colors duration-100",
-                    isToday ? "bg-accent text-accent-foreground" : inMonth ? "text-foreground hover:bg-muted" : "text-muted-foreground/60 hover:bg-muted",
+                    isToday ? "bg-accent text-accent-foreground" : inMonth ? "text-foreground hover:bg-muted" : "text-muted-foreground hover:bg-muted",
                   )}
                 >
                   {d.getUTCDate() === 1 ? d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }) : d.getUTCDate()}
@@ -103,22 +103,28 @@ export function MonthGrid({ month, days, events, tz, selectedId, onPick, onOpenD
                     key={e.id}
                     type="button"
                     onClick={() => onPick(e.id)}
-                    title={e.allDay ? e.title : `${e.title}, ${fmtTime(e.start, tz)}`}
+                    title={e.allDay ? e.title : `${e.title}, ${fmtTime(e.start, tz)}${e.conflict ? `, overlaps ${e.conflict.title}` : ""}${pending ? ", waiting on your reply" : ""}`}
                     className={cn(
-                      "flex h-[1.125rem] shrink-0 items-center gap-1 rounded-sm px-1.5 text-left text-11 leading-4 transition-colors duration-100",
+                      "relative flex h-[1.125rem] shrink-0 items-center gap-1 overflow-hidden rounded-sm px-1.5 text-left text-11 leading-4 transition-colors duration-100",
                       selected
-                        ? "bg-foreground text-background"
-                        : e.allDay
-                          ? "border-l-2 border-l-foreground/45 bg-muted/80 hover:bg-muted dark:bg-foreground/[0.09]"
-                          : "hover:bg-muted",
-                      e.conflict && !selected && "text-warning-text",
+                        ? "bg-accent/15 text-foreground ring-1 ring-inset ring-accent"
+                        : e.allDay && pending
+                          ? "border border-dashed border-foreground/45 hover:bg-muted"
+                          : e.allDay
+                            ? "bg-muted/80 pl-2 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-foreground/45 hover:bg-muted dark:bg-foreground/[0.09]"
+                            : "hover:bg-muted",
                       faded && !selected && "text-muted-foreground line-through",
-                      !inMonth && !selected && "opacity-60",
+                      !inMonth && !selected && "text-muted-foreground",
                     )}
                   >
-                    {!e.allDay && <span aria-hidden className={cn("h-3 w-0.5 shrink-0 rounded-full", selected ? "bg-background/70" : e.conflict ? "bg-warning-text" : "bg-foreground/45", pending && "opacity-50")} />}
+                    {/* The marker says the state: a bar is on your calendar, a hollow dot is waiting on your reply, amber is a conflict. */}
+                    {!e.allDay && (pending ? (
+                      <span aria-hidden className={cn("size-2 shrink-0 rounded-full border", selected ? "border-accent" : "border-foreground/60")} />
+                    ) : (
+                      <span aria-hidden className={cn("h-3 w-0.5 shrink-0 rounded-full", selected ? "bg-accent" : e.conflict ? "bg-warning-text" : "bg-foreground/45")} />
+                    ))}
                     <span className={cn("min-w-0 flex-1 truncate", !e.allDay && "font-medium")}>{e.title}</span>
-                    {!e.allDay && <span className={cn("tnum shrink-0 text-10", selected ? "text-background/70" : "text-muted-foreground")}>{fmtTimeTiny(e.start, tz)}</span>}
+                    {!e.allDay && <span className="tnum shrink-0 text-10 text-muted-foreground">{fmtTimeShort(e.start, tz)}</span>}
                   </button>
                 );
               })}

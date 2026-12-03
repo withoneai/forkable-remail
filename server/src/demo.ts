@@ -1,8 +1,8 @@
 import { and, desc, eq, isNull, ne } from "drizzle-orm";
-import { schema, type Db, type UserRow } from "@rill/core";
+import { schema, type Db, type UserRow } from "@remail/core";
 
-// Small queries the cli needs for `rill demo` and `rill record`, kept here so
-// the cli depends on @rill/server and @rill/core only.
+// Small queries the cli needs for `remail demo` and `remail record`, kept here so
+// the cli depends on @remail/server and @remail/core only.
 
 /** The "demo" user: one fixed row the cli reuses across runs. */
 export async function ensureDemoUser(db: Db): Promise<UserRow> {
@@ -32,7 +32,7 @@ export async function unjudgedCount(db: Db, mailboxId: string): Promise<number> 
   return rows.length;
 }
 
-/** The most recently connected user (for `rill record`), or null. */
+/** The most recently connected user (for `remail record`), or null. */
 export async function latestConnectedUser(db: Db): Promise<UserRow | null> {
   const [row] = await db
     .select({ user: schema.users })

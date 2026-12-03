@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Tariq Rahman, now running internal tools at Stark Logistics, reconnects after about two years after seeing Acme's news on LinkedIn. He wants to catch up over coffee near your office in the next couple of weeks and compare notes on hiring.",
-    "ask": "Coffee in the next couple of weeks; you pick the day."
+    "ask": "Coffee in the next couple of weeks; you pick the day.",
+    "gist": "Tariq got back in touch and suggests coffee."
   },
   "draft": "So good to hear from you, Tariq.\n\nI'd love to grab coffee. Let me check my calendar and I'll come back to you shortly with a couple of mornings that work. I have plenty of hiring stories to trade, so come ready.\n\nTalk soon,\nDana",
   "jev": {
@@ -90,5 +91,17 @@
       "output_tokens": 271
     }
   },
-  "judgedModel": "jev-latest"
+  "judgedModel": "jev-latest",
+  "drafts2": {
+    "answers": [
+      {
+        "label": "Yes, let's get coffee",
+        "body": "Good to hear from you.\n\nCoffee works. Hiring is eating my life too, so I'd be glad to trade notes. Which morning suits you best in the next two weeks? Send me a couple of days and I'll confirm one.\n\nDana"
+      },
+      {
+        "label": "Not now, maybe in January",
+        "body": "Good to hear from you.\n\nI'd like to catch up, but the next few weeks are packed with the raise and hiring. Can we pick this up in January? I'll be easier to pin down then.\n\nDana"
+      }
+    ]
+  }
 }

@@ -1,13 +1,13 @@
 // Signatures every package codes against. packages/core implements them in
 // the modules named in docs/CONTRACT.md and re-exports from index.ts. The
-// server imports only through "@rill/core". Change here first, then both sides.
+// server imports only through "@remail/core". Change here first, then both sides.
 import type { OneConnectClient } from "@withone/connect/server";
 import type { Db } from "./db/client.js";
 import type { mailboxes, users, settings, goals, vips } from "./db/schema.js";
 import type {
-  ApiEvent, AskResponse, BriefResponse, EngineOption, LedgerRow, OnboardingSuggestions, SeriesEditScope, VipSuggestion,
+  ApiEvent, AskResponse, BriefResponse, EngineOption, LedgerRefs, LedgerRow, OnboardingSuggestions, SeriesEditScope, VipSuggestion,
 } from "./api-types.js";
-import type { Attendee, CalendarEvent, CalendarRecord, CallMode, Decision, EventStatus, Facts, FreeBusySlot, JevAnswers, Judgment, Mail, Platform, RsvpResponse, ThreadRecord, Thresholds, WriterEngine, ConferencingProvider } from "./types.js";
+import type { Attendee, CalendarEvent, CalendarRecord, CallMode, Decision, EventStatus, Facts, FreeBusySlot, JevAnswers, Judgment, Mail, MailAttachment, Platform, RsvpResponse, ThreadRecord, Thresholds, WriterEngine, ConferencingProvider } from "./types.js";
 
 export type MailboxRow = typeof mailboxes.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
@@ -23,13 +23,13 @@ export interface Ctx {
   settings: SettingsRow;
   /** The Connect client, when the app is configured for Connect. */
   oneConnect: OneConnectClient | null;
-  env: RillEnv;
+  env: RemailEnv;
   /** Fires for live UI updates; the server wires it to SSE. */
   emit: (event: import("./api-types.js").MailboxEvent) => void;
 }
 
 /** No platform secret lives here. Every platform call runs on the signed-in user's Connect grant. */
-export interface RillEnv {
+export interface RemailEnv {
   ONE_CLIENT_ID?: string;
   ONE_CLIENT_SECRET?: string;
   ONE_CONNECT_KEY?: string;
@@ -60,7 +60,10 @@ export interface CallInput<Out, T = Out> {
   pathParams?: Record<string, string | number | boolean>;
   query?: Record<string, string | string[]>;
   headers?: Record<string, string>;
+  /** The ledger sentence, in plain words: names, never ids (activity.ts). */
   summary: string;
+  /** The ids the call is about (Remail's own), stored beside the sentence on the ledger row. */
+  refs?: LedgerRefs;
   /** Replayed on sample mailboxes, and for Jev/writer when recordings exist. */
   fixture: () => T | Promise<T>;
   pick?: (data: Out) => T;
@@ -68,7 +71,7 @@ export interface CallInput<Out, T = Out> {
   credential?: "mailbox" | "calendar" | "grant";
 }
 
-/** What patchEvent sends. `current` is the event as Rill has it, so a fixture can answer with the patch applied. */
+/** What patchEvent sends. `current` is the event as Remail has it, so a fixture can answer with the patch applied. */
 export interface EventPatch {
   title?: string;
   description?: string | null;
@@ -106,7 +109,7 @@ export interface OneLayer {
 }
 
 export class BlockedByGrant extends Error {
-  constructor(public readonly action: string, public readonly row: LedgerRow) { super(`${action} is outside what you granted this app in One`); }
+  constructor(public readonly action: string, public readonly row: LedgerRow) { super(`${action} is not something you allowed this app to do in One`); }
 }
 export class NotConnected extends Error {
   constructor(public readonly platform: Platform) { super(`${platform} is not connected`); }
@@ -119,7 +122,7 @@ export class NotConnected extends Error {
 // routes) knows which provider it is talking to: it asks the registry
 // (providers/registry.ts) for "the mail provider" or "the calendar provider"
 // for a mailbox, and calls the interface below. Each provider's own module
-// maps its wire payloads into Rill's types (ThreadRecord, CalendarEvent, …)
+// maps its wire payloads into Remail's types (ThreadRecord, CalendarEvent, …)
 // with pure functions, kept in a sibling `mappers.ts` so they can be unit
 // tested against recorded payloads without a network call.
 
@@ -136,13 +139,50 @@ export interface MailProvider extends ProviderInfo {
   threadHtml(ctx: Ctx, providerThreadId: string): Promise<Record<string, string>>;
   ensureLabel(ctx: Ctx, name: string): Promise<string>;
   modifyThreadLabels(ctx: Ctx, providerThreadId: string, add: string[], remove: string[]): Promise<void>;
+  /**
+   * Takes the thread out of the inbox and marks it read. Gmail: ONE
+   * modify-thread-labels call removing INBOX and UNREAD, adding `add` (the
+   * Remail/Done label) in the same call. Outlook: each message that sits in the
+   * Inbox folder is marked read and moved to Archive, and no other (mail in
+   * Junk or Deleted Items stays there); a move gives the message a new id,
+   * returned in `moved` so the caller can keep its rows pointing at it and
+   * remember what it moved. `archived: false` says nothing left the inbox
+   * (Outlook: nothing was in the Inbox, or the folders could not be learned);
+   * absent means it did. `why` goes on the ledger: who archived it and for
+   * what reason.
+   */
+  archiveThread(ctx: Ctx, providerThreadId: string, opts: { add?: string[]; why: string }): Promise<{ moved?: { from: string; to: string }[]; archived?: boolean }>;
+  /**
+   * Puts the thread back in the inbox (Gmail: one call adding INBOX and removing `remove`). Read state is left
+   * as it is. `only`: the provider ids of the messages Remail itself moved when it archived (`moved[].to`).
+   * Outlook moves back those and nothing else, and none when `only` is absent; Gmail's call is thread-wide and
+   * ignores it.
+   */
+  unarchiveThread(ctx: Ctx, providerThreadId: string, opts: { remove?: string[]; why: string; only?: string[] }): Promise<{ moved?: { from: string; to: string }[] }>;
+  /** True when a message's labels say whether it is in the inbox (Gmail's INBOX label), which the archive mirror needs. Outlook marks every inbound message INBOX, whatever folder it is in. */
+  readsInboxLabel: boolean;
   /** `replyToMessageId` is the provider's own id of the message answered: Graph replies by message id, Gmail by thread and Message-ID header. */
-  createDraft(ctx: Ctx, d: { to: string[]; subject: string; body: string; threadId?: string; inReplyTo?: string; replyToMessageId?: string }): Promise<{ gmailDraftId: string }>;
-  send(ctx: Ctx, d: { to: string[]; subject: string; body: string; threadId?: string; inReplyTo?: string; replyToMessageId?: string }): Promise<{ messageId: string }>;
+  createDraft(ctx: Ctx, d: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string; threadId?: string; inReplyTo?: string; replyToMessageId?: string }): Promise<{ gmailDraftId: string }>;
+  /** `html`, when given, is sent as the body instead of the plain text (the brief by email). `summary` replaces the ledger line. */
+  send(ctx: Ctx, d: { to: string[]; cc?: string[]; bcc?: string[]; subject: string; body: string; threadId?: string; inReplyTo?: string; replyToMessageId?: string; html?: string; summary?: string }): Promise<{ messageId: string }>;
   /** The receipt demo: a delete call that is never in the grant. Returns the ledger row (403, blockedByGrant). */
   attemptDelete(ctx: Ctx, providerMessageId: string, note: string): Promise<LedgerRow>;
+  /**
+   * The bytes of one attachment, fetched when the user asks for the file.
+   * Nothing is stored and nothing is logged but the ledger line. Sample:
+   * the file under fixtures/attachments/.
+   */
+  getAttachment(ctx: Ctx, providerMessageId: string, attachment: MailAttachment): Promise<{ data: Uint8Array }>;
+  /**
+   * The List-Unsubscribe and List-Unsubscribe-Post headers of one message,
+   * read when the user asks to unsubscribe (the sync does not carry
+   * headers). Null when the message has none.
+   */
+  unsubscribeHeaders(ctx: Ctx, providerThreadId: string, providerMessageId: string): Promise<{ listUnsubscribe: string; listUnsubscribePost: string | null } | null>;
   /** Senders the user wrote to most, for VIP suggestions. */
   sentTo(ctx: Ctx, max: number): Promise<VipSuggestion[]>;
+  /** The user's own recent sent messages, newest first, bodies sanitized (quotes and signatures stripped). Used to learn the voice. Sample: Dana's messages in the fixtures. */
+  sentMessages(ctx: Ctx, max: number): Promise<Mail[]>;
 }
 
 export interface CalendarProviderCapabilities { rsvp: boolean; create: boolean; patch: boolean; freeBusy: boolean; watch: boolean }
@@ -203,6 +243,22 @@ export interface DecideInput {
   senderStatus: "unknown" | "let_in" | "screened_out";
   thresholds: Thresholds;
   judgedBy: "jev" | "writer-fallback" | null;
+  /** What the user did to this thread themselves. Absent means nothing. */
+  flags?: ThreadFlags;
+  /** "Always in <lane>" for this sender (senders.lane_override). Applied before the lane rules; a manual move of the thread itself wins over it. */
+  senderLane?: Decision["lane"] | null;
+  /** "Never file mail from this sender" (senders.never_file). A filing guard like the others: it always wins. */
+  senderNeverFile?: boolean;
+}
+
+/** The user's own marks on a thread, which the policy must respect. */
+export interface ThreadFlags {
+  /** Undo was pressed while this message was the latest: never file it again. */
+  keepOpen?: boolean;
+  /** Pinned: never filed, never closed by the archive mirror, first in its lane, always in the brief. */
+  pinned?: boolean;
+  /** The lane the user moved the thread to; the rules never move it back. Quarantine still wins. */
+  manualLane?: Decision["lane"] | null;
 }
 
 export interface Policy {
@@ -234,13 +290,37 @@ export interface Writer {
 
 export interface Person { name: string; email: string; vipName: string | null; tier: string | null; recentSubjects: string[] }
 
+/**
+ * What the draft writer is told beyond the email itself. All of it comes
+ * from data Remail already has for this mailbox (stored threads, their
+ * summaries, thread state, the synced calendar, the message's attachment
+ * names), never from another platform, and all of it is fenced as untrusted
+ * in the prompt: subjects, summaries and file names originate in other
+ * people's mail.
+ */
+export interface DraftContext {
+  /** The last three other threads with this person, newest first, with Remail's stored summary. */
+  recentThreads: { subject: string; summary: string | null; when: string }[];
+  /** What the user promised this person and has not closed (thread_state.promised), at most two. */
+  promised: { subject: string; detail: string | null }[];
+  /** The next calendar event with this person, if one is ahead. */
+  nextEvent: { title: string; start: string; timeZone: string | null } | null;
+  /** File names attached to the message being answered. Names only; the contents are never read. */
+  attachments: string[];
+}
+
 export interface WriterLayer {
   /** `granted` = platforms the user's grant reaches; decides which "through One" rows are available. */
-  detectEngines(env: RillEnv, granted?: string[]): Promise<EngineOption[]>;
+  detectEngines(env: RemailEnv, granted?: string[]): Promise<EngineOption[]>;
   /** The writer to use for this mailbox, or null when none is usable (sample mailboxes always get a fixture writer). */
   pickWriter(ctx: Ctx, detected: EngineOption[]): Promise<Writer | null>;
-  summarize(ctx: Ctx, w: Writer, mail: Mail, thread: ThreadRecord): Promise<{ summary: string; ask: string | null }>;
-  draft(ctx: Ctx, w: Writer, input: { mail: Mail; thread: ThreadRecord; me: string; person: Person; goal: GoalRow | null; instructions?: string }): Promise<{ body: string; validator: { ok: boolean; reasons: string[] } }>;
+  summarize(ctx: Ctx, w: Writer, mail: Mail, thread: ThreadRecord): Promise<{ summary: string; ask: string | null; gist: string | null }>;
+  /**
+   * Two ways to answer a mail that asks for a decision, in ONE request. Index 0 is the likelier answer. Null when
+   * the writer did not give two usable answers (the caller falls back to one draft). Each carries its validator.
+   */
+  draftTwo(ctx: Ctx, w: Writer, input: Parameters<WriterLayer["draft"]>[2]): Promise<{ label: string; body: string; validator: { ok: boolean; reasons: string[] } }[] | null>;
+  draft(ctx: Ctx, w: Writer, input: { mail: Mail; thread: ThreadRecord; me: string; person: Person; goal: GoalRow | null; instructions?: string; context?: DraftContext }): Promise<{ body: string; validator: { ok: boolean; reasons: string[] } }>;
   brief(ctx: Ctx, w: Writer, input: BriefInput): Promise<BriefResponse>;
   ask(ctx: Ctx, w: Writer, q: string, evidence: AskEvidence[]): Promise<AskResponse>;
   judgeFallback(ctx: Ctx, w: Writer, input: JevInput): Promise<JevAnswers>;
@@ -266,6 +346,8 @@ export interface BriefInput {
   screenedOut: number;
   /** Today's meetings, in order, for the brief's Today section. Empty when no calendar is connected. */
   today: import("./types.js").EventSummary[];
+  /** The sections code computes from thread state (money and signatures, …); returned as is, and the writer may mention them. */
+  sections: import("./api-types.js").BriefSections;
 }
 
 export interface AskEvidence { threadId: string; subject: string; from: string; date: string; excerpt: string }
@@ -310,22 +392,57 @@ export interface FixtureThread {
     labelIds?: string[];
     isFromMe?: boolean;
     listUnsubscribe?: boolean;
+    /** The List-Unsubscribe header as a sender would write it, and List-Unsubscribe-Post when one click is offered. */
+    listUnsubscribeHeader?: string;
+    listUnsubscribePost?: string;
+    /**
+     * Files on the message. `file` is a file name under fixtures/attachments/, served when the sample attachment is downloaded.
+     * `size` is the size the sample shows for it, in bytes, so a contract reads as a few hundred KB while the stand-in file on disk stays tiny.
+     * Without it the file's own size is shown.
+     */
+    attachments?: { filename: string; mimeType: string; file: string; size?: number }[];
   }[];
   /** Gmail's inbox tab for the thread. Absent means Primary. */
   category?: "promotions" | "updates" | "social" | "forums";
-  /** For the keyless CLI's expected output and tests. */
-  expect?: { lane: Decision["lane"]; note?: string };
+  /**
+   * For the keyless CLI's expected output and tests, plus hand labels for the
+   * questions the recordings predate (`money`, `automated`, `threadState`):
+   * when a recording lacks one of those answers, the label stands in with
+   * model "sample-label". A thread with no recording at all can carry the
+   * rest (`kind`, `needsReply`, `ball`, `goal`, `urgency`, `commitment`) so
+   * the whole judgment comes from its labels.
+   */
+  expect?: {
+    lane: Decision["lane"];
+    note?: string;
+    money?: boolean;
+    automated?: boolean;
+    threadState?: import("./types.js").ThreadPhase;
+    /** The mail asks Dana to decide: two answers are written. */
+    decision?: boolean;
+    kind?: import("./types.js").Kind;
+    needsReply?: boolean;
+    ball?: import("./types.js").Ball;
+    /** A fixture goal id (g1..), or "none". */
+    goal?: string;
+    urgency?: number;
+    commitment?: boolean;
+  };
 }
-export interface Recording { jev?: unknown; summary?: { summary: string; ask: string | null }; draft?: string; judgedModel?: string; writerModel?: string }
+export interface Recording { jev?: unknown; summary?: { summary: string; ask: string | null; gist?: string }; draft?: string; drafts2?: { answers: { label: string; body: string }[] }; judgedModel?: string; writerModel?: string }
 
 export interface FixturesLayer {
   loadInbox(root: string): FixtureInbox;
-  /** Fixture threads as ThreadRecords with absolute dates. */
-  threadRecords(inbox: FixtureInbox, now?: Date): ThreadRecord[];
+  /**
+   * Fixture threads as ThreadRecords with absolute dates. `now` turns `minutesAgo` into timestamps;
+   * `datesAt` (default `now`) fills the dates written in the text, see `fillSampleDates`. A sample mailbox
+   * passes the day it was opened, so what it reads later agrees with what it stored then.
+   */
+  threadRecords(inbox: FixtureInbox, now?: Date, datesAt?: Date): ThreadRecord[];
   readRecording(root: string, threadId: string): Recording | null;
   writeRecording(root: string, threadId: string, patch: Partial<Recording>): void;
-  recording(env: RillEnv): boolean;
-  suggestGoals(): OnboardingSuggestions["goals"];
+  recording(env: RemailEnv): boolean;
+  suggestGoals(): { title: string; detail: string }[];
   loadCalendar(root: string): FixtureCalendar;
   /** Fixture calendars/events as CalendarRecords/CalendarEvents with absolute dates. */
   calendarRecords(fixture: FixtureCalendar, now?: Date): { calendars: CalendarRecord[]; events: CalendarEvent[] };
@@ -372,10 +489,15 @@ export interface SyncLayer {
   /** Judges every unjudged message in the mailbox, newest first, writing judgments, thread_state, summary, and a draft when the policy says so. Emits progress. */
   /** `held`: messages left unjudged because Jev is down and the hour has not passed (live only). */
   judgePending(ctx: Ctx, opts?: { limit?: number; concurrency?: number }): Promise<{ judged: number; failed: number; held: number }>;
-  /** Re-runs decide() over stored judgments only (goal weights, pauses, VIP edits). */
-  redecide(ctx: Ctx): Promise<{ updated: number }>;
-  /** Marks messages judged against an older goal set as unjudged so judgePending re-asks (sample: only when a recording exists). */
-  invalidateJudgments(ctx: Ctx, reason: string): Promise<{ count: number }>;
+  /** Re-runs decide() over stored judgments only (goal weights, pauses, VIP edits). `threadIds` (db ids) limits it to those threads; `sender` to the threads that hold a message from that address (a sender's lane, screening them out, an unsubscribe). */
+  redecide(ctx: Ctx, opts?: { threadIds?: string[]; sender?: string }): Promise<{ updated: number }>;
+  /**
+   * Marks messages judged against an older goal set as unjudged so judgePending re-asks (sample: only when a
+   * recording exists). On a live mailbox this is bounded: only each thread's newest inbound message, only
+   * threads that are open and whose newest message is inside the first-import window, newest first, at most
+   * REJUDGE_MAX. `skipped` counts the threads that were stale and left alone.
+   */
+  invalidateJudgments(ctx: Ctx, reason: string): Promise<{ count: number; skipped: number }>;
 }
 
 // ---- calendar.ts (glue, lives in core too) ----------------------------------

@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Aisha Bello, a third-year computer science student at Northfield University, is weighing a big company summer internship against joining a five-person startup. She read your post about leaving a large company and asks for 15 minutes to hear how you would think about it, by email or call, and says a no is fine.",
-    "ask": "15 minutes by email or call to discuss her internship choice"
+    "ask": "15 minutes by email or call to discuss her internship choice",
+    "gist": "Aisha, a student, asks for advice on an internship choice."
   },
   "jev": {
     "answers": {

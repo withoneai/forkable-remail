@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, Clock, Crown, ExternalLink, Hourglass, LogIn, PenLine, Search, ShieldOff, Undo2 } from "lucide-react";
-import type { ChatProposal } from "@rill/core/types";
-import type { ThreadAction } from "@rill/core/api-types";
+import type { ChatProposal } from "@remail/core/types";
+import type { ThreadAction } from "@remail/core/api-types";
 import { toast } from "@/lib/toast";
 import { useApplyDraftProposal, useThreadAction } from "@/lib/queries";
 import { snoozeTargets } from "@/lib/utils";
@@ -18,15 +18,16 @@ const BUTTON_LABEL: Record<ChatProposal["kind"], string> = {
 };
 
 /**
- * One proposal from the assistant, one primary button. The click is the only
- * thing that acts; the proposal itself is just a suggestion. A successful
- * click swaps the button for a receipt line, with Undo for anything reversible.
+ * One suggested action from the assistant: a row with one button. Only for
+ * things that change something; "open thread" is a link in the source list,
+ * never a card. The click is the only thing that acts. A successful click
+ * swaps the button for a receipt, with Undo for anything reversible.
+ * Rows sit inside one divided card (Messages.tsx).
  */
-export function ProposalCard({ proposal, mailboxId, onSendMessage, onOpenThread }: {
+export function ProposalCard({ proposal, mailboxId, onSendMessage }: {
   proposal: ChatProposal;
   mailboxId: string;
   onSendMessage: (text: string) => void;
-  onOpenThread: (threadId: string) => void;
 }) {
   const act = useThreadAction(mailboxId);
   const applyDraft = useApplyDraftProposal(mailboxId);
@@ -92,7 +93,6 @@ export function ProposalCard({ proposal, mailboxId, onSendMessage, onOpenThread 
         return;
       }
       case "open":
-        if (threadId) onOpenThread(threadId);
         return;
       case "search": {
         const query = typeof params.query === "string" ? params.query : proposal.label;
@@ -102,32 +102,29 @@ export function ProposalCard({ proposal, mailboxId, onSendMessage, onOpenThread 
     }
   };
 
+  if (proposal.kind === "open") return null;
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-card p-2.5">
-      <div className="flex items-center gap-2">
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground [&>svg]:size-[13px] [&>svg]:stroke-[1.75]">{ICON[proposal.kind]}</span>
-        <span className="min-w-0 flex-1 truncate text-xs font-medium">{proposal.label}</span>
-      </div>
+    <div className="flex min-h-10 items-center gap-2 px-2.5 py-1.5">
+      <span className="flex shrink-0 text-muted-foreground [&>svg]:size-3.5 [&>svg]:stroke-[1.75]">{ICON[proposal.kind]}</span>
+      <span className="min-w-0 flex-1 text-xs font-medium leading-snug" title={proposal.label}><span className="line-clamp-2">{proposal.label}</span></span>
       {receipt ? (
-        <div className="flex items-center gap-2 pl-8 text-xs text-muted-foreground">
+        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground" role="status">
           <span>{receipt}</span>
           {undo && (
             <button
               type="button"
               onClick={() => { undo(); setReceipt(null); setUndo(null); }}
-              className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+              className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline"
             >
               <Undo2 className="size-3" />
               Undo
             </button>
           )}
-        </div>
+        </span>
       ) : (
-        <div className="pl-8">
-          <Button size="sm" variant={proposal.kind === "screen_out" ? "ghost" : "default"} loading={busy} onClick={run}>
-            {BUTTON_LABEL[proposal.kind]}{bulk ? ` · ${count(ids.length)}` : ""}
-          </Button>
-        </div>
+        <Button size="sm" className="shrink-0" variant={proposal.kind === "screen_out" ? "ghost" : "default"} loading={busy} onClick={run}>
+          {BUTTON_LABEL[proposal.kind]}{bulk ? ` · ${ids.length}` : ""}
+        </Button>
       )}
     </div>
   );

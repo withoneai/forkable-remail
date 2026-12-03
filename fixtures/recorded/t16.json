@@ -1,8 +1,9 @@
 {
   "writerModel": "claude-sonnet-5-5",
   "summary": {
-    "summary": "Dev Horizons organizers are finalizing your November 7 main stage slot at 2:15pm (25 minutes plus 5 for questions). They need AV choices, a mic preference, whether you need a live internet demo, and bio/headshot reuse, plus a yes or no on the November 6 speaker dinner.",
-    "ask": "Confirm AV, mic, demo, bio, and dinner attendance by Friday."
+    "summary": "Dev Horizons organizers are finalizing your {{date:wd5+7:MD}} main stage slot at 2:15pm (25 minutes plus 5 for questions). They need AV choices, a mic preference, whether you need a live internet demo, and bio/headshot reuse, plus a yes or no on the {{date:wd5+7-1:MD}} speaker dinner.",
+    "ask": "Confirm AV, mic, demo, bio, and dinner attendance by Friday.",
+    "gist": "The Dev Horizons team is finalizing your talk details."
   },
   "draft": "Thanks for the details, Chloe. I'm looking forward to being on the main stage at Dev Horizons.\n\nI'm still pinning down a few things on my side, including the setup, the demo plans, and the dinner, so I'd rather give you firm answers than guesses. You'll have all of it from me by Friday, and I'll let you know sooner if anything is time sensitive for the restaurant count.\n\nIf there's a hard deadline on any one item before Friday, just say so and I'll prioritize it.\n\nThanks for all the work pulling this together.\n\nBest,\nDana",
   "jev": {

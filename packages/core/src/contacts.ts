@@ -3,7 +3,7 @@ import type { ApiContact } from "./api-types.js";
 import type { Db } from "./db/index.js";
 import { events as eventsTable, judgments as judgmentsTable, messages as messagesTable } from "./db/schema.js";
 
-// People to invite, for the attendee field. Read from what Rill already
+// People to invite, for the attendee field. Read from what Remail already
 // stored (mail and synced events), so typing a name never calls a platform.
 
 export interface ContactSignal { email: string; name: string | null; weight: number; at: Date; source: "mail" | "event" }

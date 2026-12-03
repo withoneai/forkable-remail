@@ -1,11 +1,11 @@
 // Smoke test for the Sign in with One callback: whoami names the account,
 // Gmail's profile names the mailbox, and a second device merges into the
 // first account. A stubbed grant, no network, no keys. Needs a Postgres:
-// the embedded one Rill already runs (~/.rill/db), into a scratch database
+// the embedded one Remail already runs (~/.remail/db), into a scratch database
 // that is dropped at the end. Run: pnpm exec tsx scripts/smoke-whoami.ts
 import pg from "pg";
 import { eq } from "drizzle-orm";
-import { createDb, ensureDatabase, newId, runMigrations, schema } from "@rill/core";
+import { createDb, ensureDatabase, newId, runMigrations, schema } from "@remail/core";
 import type { OneConnectClient } from "@withone/connect/server";
 import { loadEnv } from "../src/config.js";
 import { onConnected } from "../src/connect.js";
@@ -18,13 +18,13 @@ function check(name: string, ok: boolean, detail?: string) {
   if (!ok) failures++;
 }
 
-const PG = process.env.SMOKE_PG ?? "postgres://rill:rill@127.0.0.1:55439";
-const NAME = `rill_smoke_${Date.now()}`;
+const PG = process.env.SMOKE_PG ?? "postgres://remail:remail@127.0.0.1:55439";
+const NAME = `remail_smoke_${Date.now()}`;
 await ensureDatabase(`${PG}/postgres`, NAME);
 const { db, pool } = createDb(`${PG}/${NAME}`);
 await runMigrations(db);
 
-// The One account is moe@acme.example; the Gmail it grants is a different address.
+// The One account is dana@acme.example; the Gmail it grants is a different address.
 const calls: string[] = [];
 let whoamiStatus = 200;
 function stubGrant(cu: string): OneConnectClient {

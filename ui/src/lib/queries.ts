@@ -1,10 +1,10 @@
 import { toast } from "./toast";
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
-  AllInboxResponse, ApiDraft, ApiGoal, ApiSettings, ApiVip, ComposeInput, CreateEventInput, EventPatchInput, GoalInput, InboxResponse, InboxRow, OfferTimesInput, RsvpAction, ThreadAction, ThreadResponse, VipInput,
-} from "@rill/core/api-types";
-import type { Lane } from "@rill/core/types";
-import { LANES } from "@rill/core/types";
+  AllInboxResponse, ApiDraft, ApiGoal, ApiSettings, ApiVip, ComposeInput, CreateEventInput, EventPatchInput, GoalInput, InboxResponse, InboxRow, OfferTimesInput, ReviewInput, RsvpAction, SenderRule, SenderRuleInput, ThreadAction, ThreadResponse, VipInput,
+} from "@remail/core/api-types";
+import type { Lane } from "@remail/core/types";
+import { LANES } from "@remail/core/types";
 import { api } from "./api";
 
 export const keys = {
@@ -14,6 +14,9 @@ export const keys = {
   inboxAll: (id: string) => ["mailbox", id, "inbox"] as const,
   /** All inboxes: one lane across every live mailbox. Not under "mailbox", so each mailbox's own invalidations also refresh it below. */
   allInbox: (lane: Lane) => ["all-inbox", lane] as const,
+  /** Under the inbox prefix, so every action and live event that refreshes the lanes refreshes Next too. */
+  next: (id: string) => ["mailbox", id, "inbox", "next"] as const,
+  nextAll: ["all-inbox", "next"] as const,
   allInboxes: ["all-inbox"] as const,
   thread: (id: string, threadId: string) => ["mailbox", id, "thread", threadId] as const,
   threads: (id: string) => ["mailbox", id, "thread"] as const,
@@ -29,6 +32,16 @@ export const keys = {
   chat: (id: string, chatId: string) => ["mailbox", id, "chats", chatId] as const,
   calendar: (id: string, from: string, to: string) => ["mailbox", id, "calendar", from, to] as const,
   event: (id: string, eventId: string) => ["mailbox", id, "event", eventId] as const,
+  /** Everything that left a lane: what Remail filed, what it would file. */
+  closing: (id: string) => ["mailbox", id, "closing"] as const,
+  filed: (id: string, since?: string) => ["mailbox", id, "closing", "filed", since ?? "today"] as const,
+  filing: (id: string) => ["mailbox", id, "closing", "suggestions"] as const,
+  /** Done threads of every lane. Under "inbox", so every inbox refresh refreshes it. */
+  closed: (id: string) => ["mailbox", id, "inbox", "closed"] as const,
+  senderRules: (id: string) => ["mailbox", id, "sender-rules"] as const,
+  review: (id: string) => ["mailbox", id, "review"] as const,
+  accuracy: (id: string) => ["mailbox", id, "accuracy"] as const,
+  voice: (id: string) => ["mailbox", id, "voice"] as const,
 };
 
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: api.me, staleTime: 30_000 });
@@ -36,6 +49,14 @@ export const useEngines = () => useQuery({ queryKey: keys.engines, queryFn: api.
 
 export const useInbox = (id: string, lane: Lane, enabled = true) =>
   useQuery({ queryKey: keys.inbox(id, lane), queryFn: () => api.inbox(id, lane), enabled, staleTime: 5_000, placeholderData: (prev) => prev });
+
+/** Next: the threads that need you, in order. All inboxes polls, like the lanes there. */
+export const useNext = (id: string, all = false, enabled = true) =>
+  useQuery({
+    queryKey: all ? keys.nextAll : keys.next(id),
+    queryFn: () => (all ? api.nextAll() : api.next(id)),
+    enabled, staleTime: 5_000, placeholderData: (prev) => prev, ...(all ? { refetchInterval: 20_000 } : {}),
+  });
 
 /** All inboxes. No live stream spans mailboxes, so it polls while open. */
 export const useAllInbox = (lane: Lane, enabled = true) =>
@@ -60,9 +81,33 @@ export const useGoals = (id: string) => useQuery({ queryKey: keys.goals(id), que
 export const useVips = (id: string) => useQuery({ queryKey: keys.vips(id), queryFn: () => api.vips(id) });
 export const useBrief = (id: string, date?: string) => useQuery({ queryKey: keys.brief(id, date), queryFn: () => api.brief(id, date), staleTime: 60_000 });
 export const useAccess = (id: string) => useQuery({ queryKey: keys.access(id), queryFn: () => api.access(id), staleTime: 5_000 });
+/**
+ * What the sign-in really allows, for the few places that must say so before a click fails. Everything is
+ * allowed unless the server read the live access (`scopesFrom: "grant"`) and found an action missing.
+ */
+export function useAllowed(id: string, enabled = true): { send: boolean; attachments: boolean; archive: boolean } {
+  const grant = useQuery({ queryKey: keys.access(id), queryFn: () => api.access(id), enabled, staleTime: 60_000 }).data?.grant;
+  const missing = (...names: string[]) => grant?.scopesFrom === "grant" && grant.scopes.some((s) => names.includes(s.action) && !s.granted);
+  return {
+    send: !missing("gmail.send-email", "outlook.send-draft", "outlook.create-message"),
+    attachments: !missing("gmail.get-attachment", "outlook.get-attachment"),
+    // Without it, Done and filing close a thread in Remail only.
+    archive: !missing("gmail.modify-thread-labels", "outlook.move-message"),
+  };
+}
+
 export const useSettings = (id: string) => useQuery({ queryKey: keys.settings(id), queryFn: () => api.settings(id) });
 export const useSuggestions = (id: string) => useQuery({ queryKey: keys.suggestions(id), queryFn: () => api.onboardingSuggestions(id) });
 export const useCompose = (id: string) => useMutation({ mutationFn: (input: ComposeInput) => api.compose(id, input) });
+export const useComposeSend = (id: string) => useMutation({ mutationFn: (input: ComposeInput) => api.composeSend(id, input) });
+/** Write today's brief again (the plain query only re-reads the stored copy). */
+export function useBriefRefresh(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.brief(id, undefined, true),
+    onSuccess: (b) => { qc.setQueryData(keys.brief(id), b); },
+  });
+}
 export const usePalette = (id: string, q: string, enabled = true) =>
   useQuery({ queryKey: keys.palette(id, q), queryFn: () => api.palette(id, q), enabled, staleTime: 10_000, placeholderData: (prev) => prev });
 
@@ -108,6 +153,8 @@ function patchRowEverywhere(qc: QueryClient, id: string, threadId: string, patch
 
 export function invalidateMailbox(qc: QueryClient, id: string) {
   qc.invalidateQueries({ queryKey: keys.inboxAll(id) });
+  qc.invalidateQueries({ queryKey: keys.closing(id) });
+  qc.invalidateQueries({ queryKey: ["mailbox", id, "brief"] });
   qc.invalidateQueries({ queryKey: keys.allInboxes });
   qc.invalidateQueries({ queryKey: keys.threads(id) });
   qc.invalidateQueries({ queryKey: keys.me });
@@ -127,8 +174,10 @@ export function useThreadAction(id: string) {
         case "snooze":
         case "screen_out":
         case "let_in":
-        case "move":
           removeRowFromAll(qc, threadId);
+          break;
+        case "move":
+          if (action.lane !== null) removeRowFromAll(qc, threadId);
           break;
         default:
           break;
@@ -149,8 +198,15 @@ export function useThreadAction(id: string) {
         case "add_vip":
           patchRowEverywhere(qc, id, threadId, { lane: "vip" });
           break;
+        case "pin":
+          patchRowEverywhere(qc, id, threadId, { pinned: true });
+          break;
+        case "unpin":
+          patchRowEverywhere(qc, id, threadId, { pinned: false });
+          break;
         case "move":
-          removeRowEverywhere(qc, id, threadId);
+          // Handing a thread back to the rules may leave it where it is, so the row stays until the server says.
+          if (action.lane !== null) removeRowEverywhere(qc, id, threadId);
           break;
         default:
           break;
@@ -165,6 +221,10 @@ export function useThreadAction(id: string) {
       qc.invalidateQueries({ queryKey: keys.allInboxes });
       qc.invalidateQueries({ queryKey: keys.thread(id, vars.threadId) });
       qc.invalidateQueries({ queryKey: keys.me });
+      qc.invalidateQueries({ queryKey: keys.closing(id) });
+      qc.invalidateQueries({ queryKey: ["mailbox", id, "brief"] });
+      // A move or an undo can make a sender rule ("Always"), and an unsubscribe screens the sender out.
+      if (vars.action.action === "move" || vars.action.action === "undo" || vars.action.action === "unsubscribe") qc.invalidateQueries({ queryKey: keys.senderRules(id) });
       if (vars.action.action === "add_vip" || vars.action.action === "let_in" || vars.action.action === "screen_out") {
         qc.invalidateQueries({ queryKey: keys.vips(id) });
       }
@@ -175,6 +235,9 @@ export function useThreadAction(id: string) {
 function setThreadDraft(qc: QueryClient, id: string, threadId: string, draft: ApiDraft | null) {
   qc.setQueryData<ThreadResponse>(keys.thread(id, threadId), (old) => (old ? { ...old, draft } : old));
   patchRowEverywhere(qc, id, threadId, { hasDraft: !!draft && draft.status !== "sent" && draft.status !== "discarded" });
+  // Next shows the draft on its card.
+  qc.invalidateQueries({ queryKey: keys.next(id) });
+  qc.invalidateQueries({ queryKey: keys.nextAll });
 }
 
 export function useDraftMutations(id: string, threadId: string) {
@@ -213,7 +276,17 @@ export function useDraftMutations(id: string, threadId: string) {
       toast({ title: "Draft not discarded", detail: e.message, tone: "destructive" });
     },
   });
-  return { write, update, save, send, discard };
+  /** The recipients the person changed on a reply. */
+  const recipients = useMutation({
+    mutationFn: ({ draftId, to, cc, bcc }: { draftId: string; to?: string[]; cc?: string[]; bcc?: string[] }) => api.updateDraftRecipients(id, draftId, { to, cc, bcc }),
+    onSuccess: (d) => setThreadDraft(qc, id, threadId, d),
+  });
+  /** Two ways to answer: show the other answer. Never writes to the mailbox. */
+  const choose = useMutation({
+    mutationFn: ({ draftId, option }: { draftId: string; option: number }) => api.chooseDraft(id, draftId, option),
+    onSuccess: (r) => { setThreadDraft(qc, id, threadId, r.draft); qc.invalidateQueries({ queryKey: keys.next(id) }); qc.invalidateQueries({ queryKey: keys.nextAll }); },
+  });
+  return { write, update, save, send, discard, choose, recipients };
 }
 
 export function useGoalMutations(id: string) {
@@ -236,7 +309,19 @@ export function useGoalMutations(id: string) {
     onMutate: (goalId) => { qc.setQueryData<ApiGoal[]>(keys.goals(id), (old) => old?.filter((g) => g.id !== goalId)); },
     onSettled: refresh,
   });
-  return { create, update, remove };
+  // Your goal order. The list moves at once; the lanes re-sort when the server answers.
+  const reorder = useMutation({
+    mutationFn: (ids: string[]) => api.reorderGoals(id, ids),
+    onMutate: (ids) => {
+      qc.setQueryData<ApiGoal[]>(keys.goals(id), (old) => {
+        if (!old) return old;
+        const at = new Map(ids.map((g, i) => [g, i]));
+        return [...old].sort((a, b) => (at.get(a.id) ?? 0) - (at.get(b.id) ?? 0)).map((g, i) => ({ ...g, position: i }));
+      });
+    },
+    onSettled: () => { refresh(); qc.invalidateQueries({ queryKey: keys.allInboxes }); qc.invalidateQueries({ queryKey: ["mailbox", id, "brief"] }); },
+  });
+  return { create, update, remove, reorder };
 }
 
 export function useVipMutations(id: string) {
@@ -372,9 +457,123 @@ export function useProposeTime(id: string) {
 export function useUpdateCalendar(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ calendarId, patch }: { calendarId: string; patch: import("@rill/core/api-types").CalendarPatchInput }) => api.updateCalendar(id, calendarId, patch),
+    mutationFn: ({ calendarId, patch }: { calendarId: string; patch: import("@remail/core/api-types").CalendarPatchInput }) => api.updateCalendar(id, calendarId, patch),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["mailbox", id, "calendar"] }),
   });
+}
+
+// ---- Closing the loop: filing, clearing a lane, sender rules --------------------
+
+/** What Remail would file right now. Empty unless the mailbox is on Suggest. */
+export const useFilingSuggestions = (id: string, enabled = true) =>
+  useQuery({ queryKey: keys.filing(id), queryFn: () => api.filingSuggestions(id), enabled, staleTime: 5_000 });
+
+/** What was filed (by Remail, or from its suggestions) since `since`, newest first. */
+export const useFiled = (id: string, since?: string, enabled = true) =>
+  useQuery({ queryKey: keys.filed(id, since), queryFn: () => api.filed(id, since), enabled, staleTime: 5_000, placeholderData: (prev) => prev });
+
+/** Every done thread, whoever closed it: the lanes read with their done rows, newest closed first. */
+export const useClosed = (id: string, enabled = true) =>
+  useQuery({
+    queryKey: keys.closed(id),
+    enabled,
+    staleTime: 5_000,
+    queryFn: async () => {
+      const lanes = await Promise.all(LANES.map((lane) => api.inbox(id, lane, true)));
+      const seen = new Set<string>();
+      const rows = lanes.flatMap((l) => l.rows).filter((r) => r.done && !seen.has(r.threadId) && seen.add(r.threadId));
+      return rows.sort((a, b) => (b.doneAt ?? "").localeCompare(a.doneAt ?? ""));
+    },
+  });
+
+const FILE_BATCH = 25;
+
+/** Filing and clearing act on many threads at once. Every one answers with the ids it changed, for Undo. */
+export function useClosingMutations(id: string) {
+  const qc = useQueryClient();
+  const refresh = () => invalidateMailbox(qc, id);
+  const dropRows = (ids: string[]) => { for (const t of ids) { removeRowEverywhere(qc, id, t); removeRowFromAll(qc, t); } };
+  const file = useMutation({
+    // The server files at most 25 a call, so a long list goes in turns. The answer is what was really filed.
+    mutationFn: async (threadIds: string[]) => {
+      const filed: string[] = [];
+      for (let i = 0; i < threadIds.length; i += FILE_BATCH) filed.push(...(await api.fileSuggestions(id, threadIds.slice(i, i + FILE_BATCH))).threadIds);
+      return { threadIds: filed };
+    },
+    onSuccess: (r) => dropRows(r.threadIds),
+    onSettled: refresh,
+  });
+  const undoFiled = useMutation({
+    mutationFn: (input: { threadIds?: string[]; since?: string; always?: boolean }) => api.undoFiled(id, input),
+    onSettled: (_d, _e, input) => { refresh(); if (input.always) qc.invalidateQueries({ queryKey: keys.senderRules(id) }); },
+  });
+  const clearLane = useMutation({
+    mutationFn: ({ lane, threadIds }: { lane: Lane; threadIds: string[] }) => api.clearLane(id, lane, threadIds),
+    onSuccess: (r) => dropRows(r.threadIds),
+    onSettled: refresh,
+  });
+  const undoThreads = useMutation({ mutationFn: (threadIds: string[]) => api.undoThreads(id, threadIds), onSettled: refresh });
+  return { file, undoFiled, clearLane, undoThreads };
+}
+
+/** Every standing rule for a sender: "always in a lane" and "never file", newest first. */
+export const useSenderRules = (id: string) => useQuery({ queryKey: keys.senderRules(id), queryFn: () => api.senderRules(id) });
+
+export function useSenderRuleMutations(id: string) {
+  const qc = useQueryClient();
+  const refresh = () => { qc.invalidateQueries({ queryKey: keys.senderRules(id) }); invalidateMailbox(qc, id); };
+  const set = useMutation({ mutationFn: ({ email, input }: { email: string; input: SenderRuleInput }) => api.setSenderRule(id, email, input), onSettled: refresh });
+  const remove = useMutation({ mutationFn: ({ email, kind }: { email: string; kind: SenderRule["kind"] }) => api.removeSenderRule(id, email, kind), onSettled: refresh });
+  return { set, remove };
+}
+
+// ---- Unsubscribe ----------------------------------------------------------------
+
+/** One call that says what was done. The thread and the lanes are refreshed, since the sender is screened out and the thread closed. */
+export function useUnsubscribe(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (threadId: string) => api.unsubscribe(id, threadId),
+    onSettled: (_d, _e, threadId) => {
+      invalidateMailbox(qc, id);
+      qc.invalidateQueries({ queryKey: keys.thread(id, threadId) });
+      qc.invalidateQueries({ queryKey: keys.senderRules(id) });
+      qc.invalidateQueries({ queryKey: keys.access(id) });
+    },
+  });
+}
+
+// ---- Check Remail's work ----------------------------------------------------------
+
+/** The threads waiting for a check. Read fresh whenever a screen opens, and never behind the reader's back while they answer. */
+export const useReview = (id: string, enabled = true) =>
+  useQuery({ queryKey: keys.review(id), queryFn: () => api.review(id), enabled, staleTime: 0, refetchOnMount: "always", refetchOnWindowFocus: false });
+export const useAccuracy = (id: string) => useQuery({ queryKey: keys.accuracy(id), queryFn: () => api.accuracy(id), staleTime: 5_000 });
+/** The safety tests' saved results, or `{ results: null }` when none exist. Read rarely: they change only when someone runs the tests. */
+export const useInjections = (id: string) => useQuery({ queryKey: [...keys.accuracy(id), "injections"] as const, queryFn: () => api.injections(id), staleTime: 300_000 });
+
+/** One answer: agree, or the right lane. A correction moves the thread, so the lanes refresh. */
+export function useReviewSubmit(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: ReviewInput) => api.submitReview(id, input),
+    onSuccess: (r, input) => {
+      qc.setQueryData(keys.accuracy(id), r.accuracy);
+      if (input.verdict === "wrong") { invalidateMailbox(qc, id); qc.invalidateQueries({ queryKey: keys.thread(id, input.threadId) }); }
+    },
+  });
+}
+
+// ---- Your voice -----------------------------------------------------------------
+
+export const useVoice = (id: string) => useQuery({ queryKey: keys.voice(id), queryFn: () => api.voice(id) });
+
+export function useVoiceMutations(id: string) {
+  const qc = useQueryClient();
+  const keep = (v: import("@remail/core/api-types").VoiceResponse) => qc.setQueryData(keys.voice(id), v);
+  const save = useMutation({ mutationFn: (lines: string[]) => api.saveVoice(id, lines), onSuccess: keep });
+  const relearn = useMutation({ mutationFn: () => api.relearnVoice(id), onSuccess: keep });
+  return { save, relearn };
 }
 
 export function useAsk(id: string) {

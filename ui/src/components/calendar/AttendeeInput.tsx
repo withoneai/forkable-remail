@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import type { ApiContact } from "@rill/core/api-types";
+import type { ApiContact } from "@remail/core/api-types";
 import { useContacts } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { Avatar } from "../ui/Avatar";
@@ -11,15 +11,19 @@ const EMAIL = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/;
 export interface Attendee { email: string; name: string | null }
 
 /**
- * Chips plus a suggestion list, the way Notion Calendar's "Add participant"
+ * Chips plus a suggestion list, the way a calendar's "Add participant"
  * works: type a name, an address or a company, pick with arrows and Enter (or
  * Tab), and a typed address that is not a known contact becomes a chip on
  * Enter, comma or space. Backspace on an empty field removes the last chip.
  * The list floats under the field in a portal, so a dialog never clips it and
  * opening or closing it never moves the buttons below.
  */
-export function AttendeeInput({ mailboxId, value, onChange, autoFocus }: {
+export function AttendeeInput({ mailboxId, value, onChange, autoFocus, bare, label = "Add attendee", placeholder = "Name, email or company" }: {
   mailboxId: string; value: Attendee[]; onChange: (next: Attendee[]) => void; autoFocus?: boolean;
+  /** No box of its own: the field sits inside a row that draws the line (Compose's To). */
+  bare?: boolean;
+  label?: string;
+  placeholder?: string;
 }) {
   const [text, setText] = useState("");
   const [focused, setFocused] = useState(false);
@@ -91,8 +95,9 @@ export function AttendeeInput({ mailboxId, value, onChange, autoFocus }: {
         ref={box}
         onMouseDown={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); input.current?.focus(); } }}
         className={cn(
-          "flex min-h-8 w-full cursor-text flex-wrap items-center gap-1 rounded-md border border-border bg-card px-1.5 py-1 transition-[border-color,box-shadow] duration-100 hover:border-border-strong",
-          focused && "border-ring shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_18%,transparent)] hover:border-ring",
+          "flex min-h-8 w-full cursor-text flex-wrap items-center gap-1",
+          !bare && "rounded-md border border-border bg-card px-1.5 py-1 transition-[border-color,box-shadow] duration-100 hover:border-border-strong",
+          !bare && focused && "border-ring shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_18%,transparent)] hover:border-ring",
         )}
       >
         {value.map((a) => (
@@ -107,18 +112,19 @@ export function AttendeeInput({ mailboxId, value, onChange, autoFocus }: {
         <input
           ref={input}
           autoFocus={autoFocus}
+          data-autofocus={autoFocus ? "" : undefined}
           value={text}
           onChange={(e) => { setText(e.target.value); setActive(0); }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           onFocus={() => setFocused(true)}
           onBlur={() => { setFocused(false); setBrowsing(false); if (EMAIL.test(typed)) add({ email: typed, name: null }); }}
-          placeholder={value.length ? "" : "Name, email or company"}
-          aria-label="Add attendee"
+          placeholder={value.length ? "" : placeholder}
+          aria-label={label}
           role="combobox"
           aria-expanded={open}
           aria-autocomplete="list"
-          className="h-6 min-w-24 flex-1 bg-transparent px-1 text-13 text-foreground placeholder:text-muted-foreground/60 focus:outline-none"
+          className={cn("h-6 flex-1", bare && value.length ? "min-w-16" : "min-w-24", " bg-transparent text-13 text-foreground placeholder:text-muted-foreground focus:outline-none", bare && !value.length ? "pr-1" : "px-1")}
         />
       </div>
       {open && rect && createPortal(

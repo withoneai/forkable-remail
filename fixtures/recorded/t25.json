@@ -1,7 +1,7 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Founders Digest's weekly newsletter for the week of October 13, listing five founder reads on delegation, design partner programs, engineer compensation, declining candidates, and inbox habits. It also flags the Dev Horizons event on November 7 and the Umbrella Summit CFP closing October 31.",
+    "summary": "Founders Digest's weekly newsletter for the week of {{date:wd1-10:MD}}, listing five founder reads on delegation, design partner programs, engineer compensation, declining candidates, and inbox habits. It also flags the Dev Horizons event on {{date:wd5+7:MD}} and the Umbrella Summit CFP closing {{date:wd5+12:MD}}.",
     "ask": "Reply with an article you read that they missed."
   },
   "jev": {

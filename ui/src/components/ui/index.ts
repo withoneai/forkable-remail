@@ -1,7 +1,7 @@
 export * from "./Button";
 export * from "./IconButton";
 export * from "./Badge";
-export * from "./Chip";
+export * from "./Segmented";
 export * from "./Tabs";
 export * from "./Input";
 export * from "./Slider";
@@ -15,4 +15,5 @@ export * from "./Menu";
 export * from "./Dialog";
 export * from "./ConfirmButton";
 export * from "./Toast";
+export * from "./QuietLine";
 export * from "./Select";

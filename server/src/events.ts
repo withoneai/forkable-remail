@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
-import type { MailboxEvent } from "@rill/core";
+import type { MailboxEvent } from "@remail/core";
 
 const HEARTBEAT_MS = 25_000;
 

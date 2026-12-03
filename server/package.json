@@ -1,19 +1,19 @@
 {
-  "name": "@rill/server",
+  "name": "@remail/server",
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
   "exports": { ".": "./src/index.ts", "./*": "./src/*.ts" },
   "scripts": {
-    "dev": "RILL_UI_URL=${RILL_UI_URL:-http://localhost:5180} tsx watch --clear-screen=false src/node.ts",
+    "dev": "REMAIL_UI_URL=${REMAIL_UI_URL:-http://localhost:5180} tsx watch --clear-screen=false src/node.ts",
     "start": "tsx src/node.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
-    "@rill/core": "workspace:*",
-    "@withone/connect": "^0.17.2",
+    "@remail/core": "workspace:*",
+    "@withone/connect": "^0.19.0",
     "dotenv": "^16.5.0",
     "drizzle-orm": "^0.44.0",
     "embedded-postgres": "^18.4.0-beta.17",

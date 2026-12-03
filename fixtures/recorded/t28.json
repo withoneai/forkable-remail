@@ -1,7 +1,7 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Skyline Air receipt for Dana's round trip SFO to AUS, departing November 6 and returning November 8, confirmation QX7R4N, total $435.60 on Visa ending 4417. Check-in opens 24 hours before departure.",
+    "summary": "Skyline Air receipt for Dana's round trip SFO to AUS, departing {{date:wd5+7-1:MD}} and returning {{date:wd5+7+1:MD}}, confirmation QX7R4N, total $435.60 on Visa ending 4417. Check-in opens 24 hours before departure.",
     "ask": null
   },
   "jev": {

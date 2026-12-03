@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { IconButton } from "../ui/IconButton";
 
 /**
- * The small month in Notion Calendar's sidebar: page months with the arrows,
+ * The small month in the sidebar: page months with the arrows,
  * click any date to jump there. The days on screen get a quiet band, today
  * the accent pill. Paging the mini month never moves the main view.
  */
@@ -44,7 +44,7 @@ export function MiniMonth({ anchor, tz, visible, onPick, className }: {
                 aria-label={d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })}
                 className={cn(
                   "tnum inline-flex size-6 items-center justify-center rounded-full text-11 transition-colors duration-100",
-                  isToday ? "bg-accent font-semibold text-accent-foreground" : inMonth ? "text-foreground hover:bg-foreground/10" : "text-muted-foreground/50 hover:bg-foreground/10",
+                  isToday ? "bg-accent font-semibold text-accent-foreground" : inMonth ? "text-foreground hover:bg-foreground/10" : "text-muted-foreground hover:bg-foreground/10",
                 )}
               >
                 {d.getUTCDate()}

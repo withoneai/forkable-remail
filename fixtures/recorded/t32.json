@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Tyler Brooks of PipelinePros, an outsourced SDR firm, is pitching a $6,500 monthly retainer to book qualified meetings for Acme. He cites Acme's hiring as a sign of a recent or upcoming funding round.",
-    "ask": "A 15-minute call this week or next."
+    "ask": "A 15-minute call this week or next.",
+    "gist": "Tyler is pitching an outsourced sales team on retainer."
   },
   "jev": {
     "answers": {

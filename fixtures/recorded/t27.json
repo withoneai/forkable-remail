@@ -1,7 +1,7 @@
 {
   "writerModel": "claude-haiku-5-5",
   "summary": {
-    "summary": "Amazon Web Services says the September 2026 invoice for Acme Inc is ready, totaling $2,318.46, charged to the card on file. RDS was the largest cost at $912.10, followed by EC2 at $704.55.",
+    "summary": "Amazon Web Services says the {{date:monthStart-1:M}} {{date:monthStart-1:Y}} invoice for Acme Inc is ready, totaling $2,318.46, charged to the card on file. RDS was the largest cost at $912.10, followed by EC2 at $704.55.",
     "ask": null
   },
   "jev": {

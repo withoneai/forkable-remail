@@ -15,6 +15,8 @@ export function ConfirmButton({ onConfirm, children, confirmLabel = "Click again
       {...rest}
       variant={armed ? "destructive" : variant}
       aria-live="polite"
+      // An icon-only button names itself; once armed, the question is its name.
+      aria-label={armed ? confirmLabel : rest["aria-label"]}
       onBlur={() => setArmed(false)}
       onKeyDown={(e) => { if (e.key === "Escape") setArmed(false); }}
       onClick={() => { if (armed) { setArmed(false); onConfirm(); } else setArmed(true); }}

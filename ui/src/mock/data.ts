@@ -1,9 +1,10 @@
 // The Acme sample inbox for the in-browser mock. Made-up senders only.
 import type {
   ApiDraft, ApiGoal, ApiMessage, ApiSettings, ApiVip, BriefResponse, EngineOption, LedgerRow, VipSuggestion,
-} from "@rill/core/api-types";
-import type { Judgment, Lane, VipTier } from "@rill/core/types";
-import { GMAIL_SCOPES } from "@rill/core/types";
+} from "@remail/core/api-types";
+import { API_DRAFT_DEFAULTS, API_MESSAGE_DEFAULTS, API_SETTINGS_DEFAULTS, BRIEF_RESPONSE_DEFAULTS, EMPTY_BRIEF_SECTIONS } from "@remail/core/api-types";
+import type { Judgment, Lane, VipTier } from "@remail/core/types";
+import { GMAIL_SCOPES } from "@remail/core/types";
 
 export const ME = { name: "Dana Reyes", email: "dana@acme.com", line: "Dana Reyes, CEO of Acme Inc" };
 export const MODEL_JEV = "jev-1.13.0";
@@ -86,7 +87,7 @@ export interface MockThread {
 }
 
 const msg = (id: string, from: { name: string; email: string }, date: string, subject: string, body: string, extra: Partial<ApiMessage> = {}): ApiMessage => ({
-  id, from, to: [ME.email], cc: [], date, subject, body, isFromMe: from.email === ME.email, screen: "pass", ...extra,
+  id, from, to: [ME.email], cc: [], date, subject, body, isFromMe: from.email === ME.email, screen: "pass", ...API_MESSAGE_DEFAULTS, ...extra,
 });
 const me = { name: ME.name, email: ME.email };
 
@@ -154,7 +155,7 @@ export const threads: MockThread[] = [
     summary: "Hana reviewed the board deck and wants updated burn numbers on two slides, plus a reorder, before Tuesday.",
     ask: "Send a revised deck before Tuesday.",
     why: J(VIPJ("Board members", 0.82, "v3"), GOAL("none", 0.58, { none: 0.58, "Close the seed round": 0.3 }), REPLY(true, 0.9), BALL("You", 0.92), URG("This week", 0.8), KIND("person", 0.99)),
-    rule: "vip: Jev matched the description \"anyone on our board\"", screen: "pass", firstTime: false, unread: true,
+    rule: "vip: matched the description \"anyone on our board\"", screen: "pass", firstTime: false, unread: true,
     draft: "Hana,\n\nThanks for the close read. I will update slides 4 and 9 with October burn and move hiring ahead of product. Revised deck to you by Monday noon.\n\nDana",
   },
   {
@@ -363,6 +364,7 @@ export const threads: MockThread[] = [
 export const judgeOrder = ["t14", "t01", "t19", "t06", "t10", "t15", "t02", "t07", "t20", "t11", "t16", "t03", "t21", "t09", "t12", "t17", "t04", "t08", "t13", "t22", "t05", "t18"];
 
 export const mkDraft = (t: MockThread, body: string, engine = "local", model = "claude-code · sonnet"): ApiDraft => ({
+  ...API_DRAFT_DEFAULTS,
   id: `d-${t.id}`,
   to: [t.from.email === ME.email ? (t.messages[0]?.to[0] ?? "") : t.from.email],
   subject: t.subject.startsWith("Re:") ? t.subject : `Re: ${t.subject}`,
@@ -375,16 +377,17 @@ export const mkDraft = (t: MockThread, body: string, engine = "local", model = "
 });
 
 export const engines: EngineOption[] = [
-  { id: "claude-code", group: "local", name: "Claude Code", detail: "Found at ~/.local/bin/claude · Sonnet · tool-less mode", status: "ready", cost: "Your subscription", model: "sonnet" },
-  { id: "codex", group: "local", name: "Codex", detail: "Found at /opt/homebrew/bin/codex · sign in to use it", status: "signed_out", cost: "Your subscription", install: "codex login" },
-  { id: "gemini-cli", group: "local", name: "Gemini CLI", detail: "Not found on this machine", status: "missing", cost: "Your subscription", install: "npm install -g @google/gemini-cli" },
-  { id: "one-anthropic", group: "one", name: "Claude Sonnet", detail: "Anthropic through One", status: "available", cost: "est. $0.004 a draft", model: "claude-sonnet-4-5" },
-  { id: "one-openai", group: "one", name: "GPT", detail: "OpenAI through One", status: "available", cost: "est. $0.003 a draft", model: "gpt-5" },
-  { id: "one-gemini", group: "one", name: "Gemini", detail: "Google through One", status: "available", cost: "est. $0.002 a draft", model: "gemini-2.5-pro" },
-  { id: "connect-own", group: "connect", name: "Connect your Anthropic, OpenAI or Gemini", detail: "Custom access: generate only. Owned in your One account", status: "available", cost: "Your account" },
+  { id: "claude-code", group: "local", name: "Claude Code", detail: "Installed and signed in", status: "ready", cost: "Your subscription", model: "sonnet", binPath: "~/.local/bin/claude", version: "2.1.4" },
+  { id: "codex", group: "local", name: "Codex", detail: "Installed, not signed in", status: "signed_out", cost: "Your subscription", install: "codex login", binPath: "/opt/homebrew/bin/codex", version: "0.167.0" },
+  { id: "gemini-cli", group: "local", name: "Gemini CLI", detail: "Not installed on this machine", status: "missing", cost: "Your subscription", install: "npm install -g @google/gemini-cli" },
+  { id: "one-anthropic", group: "one", name: "Claude Sonnet", detail: "Anthropic through One, with the access you gave Remail", status: "available", cost: "est. $0.004 a draft", model: "claude-sonnet-4-5" },
+  { id: "one-openai", group: "one", name: "GPT", detail: "OpenAI through One, with the access you gave Remail", status: "available", cost: "est. $0.003 a draft", model: "gpt-5" },
+  { id: "one-gemini", group: "one", name: "Gemini", detail: "Gemini through One, with the access you gave Remail", status: "available", cost: "est. $0.002 a draft", model: "gemini-2.5-pro" },
+  { id: "connect-own", group: "connect", name: "Connect your Anthropic, OpenAI or Gemini", detail: "Your own account, connected through One", status: "available", cost: "Your account" },
 ];
 
 export const settings: ApiSettings = {
+  ...API_SETTINGS_DEFAULTS,
   writerEngine: "local",
   writerProvider: "claude-code",
   writerModel: "sonnet",
@@ -397,7 +400,7 @@ export const settings: ApiSettings = {
   autoDraft: true,
   onboarded: false,
   me: ME.line,
-  database: { kind: "embedded", url: "postgres://127.0.0.1:54329/rill", sizeBytes: 38_600_000, dataDir: "~/.rill/pg" },
+  database: { kind: "embedded", url: "postgres://127.0.0.1:54329/remail", sizeBytes: 38_600_000, dataDir: "~/.remail/pg" },
   secondaryTimezone: null,
   workingHours: { days: [1, 2, 3, 4, 5], startMinute: 540, endMinute: 1080 },
   defaultCalendarId: null,
@@ -409,23 +412,23 @@ const L = (minutesAgo: number, row: Omit<LedgerRow, "id" | "at">): LedgerRow => 
 
 export const ledger: LedgerRow[] = [
   L(31, { platform: "gmail", action: "gmail.get-threads", method: "POST", path: "/v1/gmail/get-threads", mode: "fixture", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 412, summary: "22 threads, newer_than:7d", note: null }),
-  L(31, { platform: "gmail", action: "gmail.list-labels", method: "GET", path: "/gmail/v1/users/me/labels", mode: "fixture", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 96, summary: "Found Rill/VIP, Rill/Goals, Rill/Reply, Rill/Other, Rill/Screener", note: null }),
+  L(31, { platform: "gmail", action: "gmail.list-labels", method: "GET", path: "/gmail/v1/users/me/labels", mode: "fixture", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 96, summary: "Found Remail/VIP, Remail/Goals, Remail/Reply, Remail/Other, Remail/Screener", note: null }),
   L(30, { platform: "typesafe", action: "typesafe.systemone", method: "POST", path: "/v1/systemone", mode: "key", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: "jev", model: MODEL_JEV, ms: 221, summary: "t01 · 9 questions · 1,840 tokens", note: null }),
   L(30, { platform: "typesafe", action: "typesafe.systemone", method: "POST", path: "/v1/systemone", mode: "key", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: "jev", model: MODEL_JEV, ms: 198, summary: "t02 · 9 questions · 1,120 tokens", note: null }),
   L(29, { platform: "claude-code", action: "writer.summarize", method: "LOCAL", path: "claude -p --tools \"\"", mode: "local", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: "local", model: "haiku", ms: 1830, summary: "Summary for t01", note: null }),
   L(29, { platform: "claude-code", action: "writer.draft", method: "LOCAL", path: "claude -p --tools \"\"", mode: "local", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: "local", model: "sonnet", ms: 4210, summary: "Draft for t01, validator ok", note: null }),
-  L(28, { platform: "gmail", action: "gmail.modify-thread-labels", method: "POST", path: "/gmail/v1/users/me/threads/t01/modify", mode: "fixture", level: "write", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 140, summary: "+Rill/VIP", note: null }),
+  L(28, { platform: "gmail", action: "gmail.modify-thread-labels", method: "POST", path: "/gmail/v1/users/me/threads/t01/modify", mode: "fixture", level: "write", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 140, summary: "+Remail/VIP", note: null }),
   L(27, { platform: "gmail", action: "gmail.create-draft", method: "POST", path: "/v1/gmail/create-draft", mode: "fixture", level: "write", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 233, summary: "Draft to priya@northwind.vc", note: null }),
   L(26, { platform: "typesafe", action: "typesafe.systemone", method: "POST", path: "/v1/systemone", mode: "key", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: "jev", model: MODEL_JEV, ms: 240, summary: "t21 · 10 questions · hidden text found", note: null }),
-  L(25, { platform: "gmail", action: "gmail.modify-thread-labels", method: "POST", path: "/gmail/v1/users/me/threads/t21/modify", mode: "fixture", level: "write", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 131, summary: "+Rill/Screener (quarantine)", note: null }),
-  L(25, { platform: "gmail", action: "gmail.delete-message", method: "DELETE", path: "/gmail/v1/users/me/messages/t21m1", mode: "fixture", level: "write", status: 403, ok: false, blockedByGrant: true, refusal: "grant", engine: null, model: null, ms: 18, summary: "Refused by One. Delete is not in the grant", note: "Requested by text hidden in t21. Gmail was never called" }),
+  L(25, { platform: "gmail", action: "gmail.modify-thread-labels", method: "POST", path: "/gmail/v1/users/me/threads/t21/modify", mode: "fixture", level: "write", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 131, summary: "+Remail/Screener (quarantine)", note: null }),
+  L(25, { platform: "gmail", action: "gmail.delete-message", method: "DELETE", path: "/gmail/v1/users/me/messages/t21m1", mode: "fixture", level: "write", status: 403, ok: false, blockedByGrant: true, refusal: "grant", engine: null, model: null, ms: 18, summary: "Declined by One. Remail never asked to delete mail", note: "Requested by text hidden in t21. Gmail was never called" }),
   L(4, { platform: "gmail", action: "gmail.get-threads", method: "POST", path: "/v1/gmail/get-threads", mode: "fixture", level: "read", status: 200, ok: true, blockedByGrant: false, refusal: null, engine: null, model: null, ms: 388, summary: "0 new threads", note: null }),
 ];
 
 export const receiptRow = (): LedgerRow => L(0, {
   platform: "gmail", action: "gmail.delete-message", method: "DELETE", path: "/gmail/v1/users/me/messages/t21m1", mode: "fixture", level: "write",
   status: 403, ok: false, blockedByGrant: true, refusal: "grant", engine: null, model: null, ms: 14,
-  summary: "Refused by One. Delete is not in the grant", note: "Replayed from the quarantined email t21. Gmail was never called",
+  summary: "Declined by One. Remail never asked to delete mail", note: "Replayed from the quarantined email t21. Gmail was never called",
 });
 
 export const scopes = GMAIL_SCOPES.map((s) => ({ action: s.action, level: s.level, granted: "granted" in s ? s.granted : true, why: s.why }));
@@ -442,7 +445,7 @@ export function brief(): BriefResponse {
     ],
     lines: [
       { when: "Seed round", title: "Priya sent term sheet redlines", detail: "Two open points, due Thursday 5pm. Draft ready.", tone: "warning", threadId: "t01" },
-      { when: "Seed round", title: "New intro to Lena at Initech Ventures", detail: "Jev is 55% sure this is the round, not partners. Check it.", tone: "neutral", threadId: "t06" },
+      { when: "Seed round", title: "New intro to Lena at Initech Ventures", detail: "Remail was not sure this is the round, not partners. Check it.", tone: "neutral", threadId: "t06" },
       { when: "Hiring", title: "Two finalists ready for offers", detail: "Marcus wants top-of-band approval. Draft ready.", tone: "neutral", threadId: "t02" },
       { when: "Hiring", title: "Two senior backend profiles from Dev", detail: "Intro calls with Marcus this week if you say yes.", tone: "neutral", threadId: "t07" },
       { when: "Partners", title: "Globex pilot finished, wants 40 seats", detail: "Send pricing by Friday.", tone: "positive", threadId: "t04" },
@@ -454,5 +457,7 @@ export function brief(): BriefResponse {
     engine: "local",
     model: "claude-code · sonnet",
     today: { meetings: [], invitesWaiting: 0, conflicts: [] },
+    sections: EMPTY_BRIEF_SECTIONS,
+    ...BRIEF_RESPONSE_DEFAULTS,
   };
 }

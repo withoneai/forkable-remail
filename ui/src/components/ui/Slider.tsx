@@ -13,7 +13,7 @@ export function Slider({ value, min = 0, max = 10, step = 1, onChange, onCommit,
     <div className={cn("flex items-center gap-3", className)}>
       <div className="relative flex h-5 flex-1 items-center">
         <div className="absolute inset-x-0 h-[3px] rounded-full bg-muted" />
-        <div className="absolute left-0 h-[3px] rounded-full bg-foreground/80" style={{ width: `${pctv}%` }} />
+        <div className="absolute left-0 h-[3px] rounded-full bg-foreground" style={{ width: `${pctv}%` }} />
         <input
           type="range"
           aria-label={label}
@@ -25,12 +25,12 @@ export function Slider({ value, min = 0, max = 10, step = 1, onChange, onCommit,
           onBlur={commit}
           className={cn(
             "relative z-10 h-5 w-full cursor-pointer appearance-none bg-transparent disabled:cursor-not-allowed",
-            "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-border [&::-webkit-slider-thumb]:bg-card [&::-webkit-slider-thumb]:shadow-[0_1px_2px_rgba(0,0,0,0.12)]",
-            "[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-border [&::-moz-range-thumb]:bg-card",
+            "[&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-border-strong [&::-webkit-slider-thumb]:bg-card [&::-webkit-slider-thumb]:shadow-xs",
+            "[&::-moz-range-thumb]:size-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-border-strong [&::-moz-range-thumb]:bg-card",
           )}
         />
       </div>
-      <span className={cn("tnum text-right text-13 text-foreground", format ? "w-14" : "w-5")}>{format ? format(v) : v}</span>
+      <span className={cn("tnum shrink-0 text-left text-xs text-muted-foreground", format ? "w-14" : "w-5")}>{format ? format(v) : v}</span>
     </div>
   );
 }

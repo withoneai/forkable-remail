@@ -2,7 +2,8 @@
   "writerModel": "claude-haiku-5-5",
   "summary": {
     "summary": "Priya Nair of Northwind VC needs Dana's position on two term sheet points before Thursday's 5pm IC: board seat timing and pro rata. She says the rest of the document is clean and counsel can sign once agreed.",
-    "ask": "Decide whether to push on pro rata; send position by tomorrow morning."
+    "ask": "Decide whether to push on pro rata; send position by tomorrow morning.",
+    "gist": "Priya sent the term sheet redlines and needs your position on two points."
   },
   "jev": {
     "answers": {

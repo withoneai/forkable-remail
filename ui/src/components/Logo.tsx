@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils";
 
-// The Rill mark: a solid bowl and capsule leg, a hairline halo at the bowl's
+// The Remail mark: a solid bowl and capsule leg, a hairline halo at the bowl's
 // outer edge, one currentColor shape. No disc behind it.
 export function Logo({ className, size = 18 }: { className?: string; size?: number }) {
   return (

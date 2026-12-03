@@ -1,22 +1,17 @@
 import { useState } from "react";
 import { AlertTriangle, Video } from "lucide-react";
-import type { ApiInvite } from "@rill/core/api-types";
+import type { ApiInvite } from "@remail/core/api-types";
 import { useRsvp, useSettings } from "@/lib/queries";
 import { toast } from "@/lib/toast";
 import { useKeys } from "@/lib/keys";
 import { fmtDay, fmtRange } from "@/lib/calendarLayout";
-import { cn } from "@/lib/utils";
+import { cn, zoneName } from "@/lib/utils";
 import { Button } from "../ui/Button";
-import { Kbd } from "../ui/Kbd";
+import { Segmented } from "../ui/Segmented";
 import { OfferTimesPanel } from "./OfferTimesPanel";
 
 type Answer = "accepted" | "declined" | "tentative";
 const LABEL: Record<Answer, string> = { accepted: "Going", declined: "Not going", tentative: "Maybe" };
-
-/** Shown on hover or keyboard focus only, so the buttons read as words first. */
-const Hint = ({ k }: { k: string }) => (
-  <Kbd className="h-4 min-w-4 bg-transparent px-1 text-10 opacity-0 shadow-none transition-opacity group-hover:opacity-70 group-focus-visible:opacity-70">{k}</Kbd>
-);
 
 function people(invite: ApiInvite): string {
   const others = invite.event.attendees.filter((a) => !a.self);
@@ -28,14 +23,16 @@ function people(invite: ApiInvite): string {
 }
 
 /**
- * The invite, answered in the thread. The reply comes first and Yes is the
- * one accent button; Join is a quiet link because most invites are days away.
+ * The invite, answered in the thread. Yes, Maybe and No look the same until
+ * you pick one, so the card never reads as answered before it is; the one you
+ * picked fills and gets a check. Join is a quiet link because most invites are
+ * days away. New time is T (P is kept for Pin).
  * Moved invites show the old time struck through; cancelled ones are struck out.
  */
 export function InviteCard({ mailboxId, threadId, invite }: { mailboxId: string; threadId: string; invite: ApiInvite }) {
   const settingsQ = useSettings(mailboxId);
   const tz = settingsQ.data?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const zone = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" }).formatToParts(new Date(invite.event.start)).find((p) => p.type === "timeZoneName")?.value ?? "";
+  const zone = zoneName(tz);
   const rsvp = useRsvp(mailboxId);
   const [answered, setAnswered] = useState<Answer | null>(null);
   const [proposeOpen, setProposeOpen] = useState(false);
@@ -43,7 +40,7 @@ export function InviteCard({ mailboxId, threadId, invite }: { mailboxId: string;
   const canRsvp = !cancelled && !invite.rsvpByEmail && !!invite.eventId;
 
   const act = (response: Answer) => {
-    if (!canRsvp) return;
+    if (!canRsvp || rsvp.isPending) return;
     setAnswered(response);
     rsvp.mutate({ eventId: invite.eventId!, action: { response } }, {
       onSuccess: () => toast({ title: LABEL[response], detail: "The organizer sees your answer." }),
@@ -54,7 +51,7 @@ export function InviteCard({ mailboxId, threadId, invite }: { mailboxId: string;
     y: () => { if (canRsvp) act("accepted"); else return false; },
     n: () => { if (canRsvp) act("declined"); else return false; },
     m: () => { if (canRsvp) act("tentative"); else return false; },
-    p: () => { if (!cancelled) setProposeOpen(true); else return false; },
+    t: () => { if (!cancelled) setProposeOpen(true); else return false; },
   }, { priority: 3 });
 
   const mine = answered ?? (invite.event.myResponse === "needsAction" ? null : invite.event.myResponse);
@@ -74,10 +71,10 @@ export function InviteCard({ mailboxId, threadId, invite }: { mailboxId: string;
             {invite.movedFrom && !cancelled ? (
               <p className="tnum text-xs text-muted-foreground">
                 <span className="line-through">{fmtRange(invite.movedFrom.start, invite.movedFrom.end, tz)}</span>
-                {"  "}<span className="font-medium text-foreground">Moved to {when}, {fmtRange(invite.event.start, invite.event.end, tz)} {zone}</span>
+                {"  "}<span className="font-medium text-foreground">Moved to {when}, {fmtRange(invite.event.start, invite.event.end, tz)}, {zone}</span>
               </p>
             ) : (
-              <p className={cn("tnum text-xs text-muted-foreground", cancelled && "line-through")}>{when} · {fmtRange(invite.event.start, invite.event.end, tz)} {zone}</p>
+              <p className={cn("tnum text-xs text-muted-foreground", cancelled && "line-through")}>{when} · {fmtRange(invite.event.start, invite.event.end, tz)} · {zone}</p>
             )}
             <p className="truncate text-xs text-muted-foreground">{people(invite)}</p>
             {invite.conflict && !cancelled && (
@@ -93,14 +90,21 @@ export function InviteCard({ mailboxId, threadId, invite }: { mailboxId: string;
             <p className="text-xs text-muted-foreground">This event is not on your calendar yet. Reply by email for now.</p>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="sm" variant={mine === null || mine === "accepted" ? "primary" : "default"} className="group" loading={rsvp.isPending && answered === "accepted"} onClick={() => act("accepted")} trailing={<Hint k="Y" />} aria-pressed={mine === "accepted"}>
-                {mine === "accepted" ? "Going" : "Yes"}
-              </Button>
-              <Button size="sm" variant={mine === "tentative" ? "primary" : "default"} className="group" loading={rsvp.isPending && answered === "tentative"} onClick={() => act("tentative")} trailing={<Hint k="M" />} aria-pressed={mine === "tentative"}>Maybe</Button>
-              <Button size="sm" variant={mine === "declined" ? "primary" : "default"} className="group" loading={rsvp.isPending && answered === "declined"} onClick={() => act("declined")} trailing={<Hint k="N" />} aria-pressed={mine === "declined"}>No</Button>
-              <Button size="sm" variant="ghost" className="group" onClick={() => setProposeOpen(true)} trailing={<Hint k="P" />}>New time</Button>
+              <Segmented
+                label="Your RSVP"
+                check
+                size="md"
+                value={mine}
+                onChange={act}
+                options={[
+                  { value: "accepted", label: mine === "accepted" ? "Going" : "Yes", title: "Yes (Y)" },
+                  { value: "tentative", label: "Maybe", title: "Maybe (M)" },
+                  { value: "declined", label: mine === "declined" ? "Not going" : "No", title: "No (N)" },
+                ]}
+              />
+              <Button size="sm" variant="ghost" title="Propose a new time (T)" onClick={() => setProposeOpen(true)}>New time</Button>
               {invite.event.joinUrl && (
-                <a href={invite.event.joinUrl} target="_blank" rel="noreferrer" className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground">
+                <a href={invite.event.joinUrl} target="_blank" rel="noreferrer" className="inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-xs sm:ml-auto text-muted-foreground transition-colors hover:bg-card-hover hover:text-foreground">
                   <Video className="size-3.5" /> Join
                 </a>
               )}

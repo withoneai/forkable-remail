@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import type { ApiEvent } from "@rill/core/api-types";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ApiEvent } from "@remail/core/api-types";
 import { dayKey, fmtDay, fmtTime, layoutDay, minutesOfDay, utcDayToLocalWindow } from "@/lib/calendarLayout";
-import { cn } from "@/lib/utils";
+import { cn, zoneName } from "@/lib/utils";
 import { EventBlock } from "./EventBlock";
 
 const HOUR_PX = 48;
@@ -25,9 +25,11 @@ function hourLabel(h: number): string {
 interface Grab { id: string; mode: "move" | "resize"; day: number; startMin: number; endMin: number; x0: number; y0: number; dayDelta: number; minDelta: number; moved: boolean }
 
 export function WeekGrid({
-  days, events, tz, onPick, onCreateAt, onMove, selectedId,
+  days, events, tz, onPick, onCreateAt, onMove, selectedId, settling,
 }: {
   selectedId?: string | null;
+  /** The events on screen still belong to the window before this one (a week change in flight). */
+  settling?: boolean;
   days: Date[];
   events: ApiEvent[];
   tz: string;
@@ -47,15 +49,44 @@ export function WeekGrid({
     const t = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(t);
   }, []);
-  // Open one hour before the earlier of "now" (when today is visible) and the first timed event.
+  // Where the grid opens: one hour before the earlier of now and the first timed
+  // event. Now only counts in waking hours, so a look at the calendar past
+  // midnight does not open on an empty night. It runs once per window (the
+  // first day, the day count and the time zone: hours read in the wrong zone
+  // open the grid at midnight), after that window's own events are in, and
+  // never on a plain re-render or a refetch. The scroller can have no height yet
+  // when this first runs (the screen is still laying out), so it also runs when
+  // the scroller gets its size, until it has scrolled once for the window.
   const firstKey = dayKey(days[0]!.toISOString(), "UTC");
+  const windowKey = `${firstKey}:${days.length}:${tz}`;
+  const scrolledFor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (settling) return;
+    const el = scroller.current;
+    if (!el) return;
+    const run = () => {
+      if (scrolledFor.current === windowKey || el.clientHeight === 0) return;
+      const visibleKeys = new Set(days.map((d) => dayKey(d.toISOString(), "UTC")));
+      const starts = events.filter((e) => !e.allDay && e.status !== "cancelled" && visibleKeys.has(dayKey(e.start, tz))).map((e) => minutesOfDay(e.start, tz));
+      const nowMin = minutesOfDay(new Date().toISOString(), tz);
+      if (visibleKeys.has(dayKey(new Date().toISOString(), tz)) && nowMin >= 6 * 60) starts.push(nowMin);
+      const target = starts.length ? Math.max(0, Math.min(...starts) - 60) : 8 * 60;
+      const top = Math.max(0, (target / 60) * HOUR_PX - 8);
+      el.scrollTop = top;
+      // Only count it once the scroller really moved: a scroller too short to scroll yet gets another go when it grows.
+      if (top === 0 || el.scrollTop > 0) scrolledFor.current = windowKey;
+    };
+    run();
+    const ro = new ResizeObserver(run);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [windowKey, settling]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A block picked from somewhere else (a link, the agenda) is brought into view; one already on screen does not move the grid.
   useEffect(() => {
-    const visibleKeys = new Set(days.map((d) => dayKey(d.toISOString(), "UTC")));
-    const starts = events.filter((e) => !e.allDay && visibleKeys.has(dayKey(e.start, tz))).map((e) => minutesOfDay(e.start, tz));
-    if (visibleKeys.has(dayKey(new Date().toISOString(), tz))) starts.push(minutesOfDay(new Date().toISOString(), tz));
-    const target = starts.length ? Math.max(0, Math.min(...starts) - 60) : 8 * 60;
-    scroller.current?.scrollTo({ top: Math.max(0, (target / 60) * HOUR_PX - 8) });
-  }, [firstKey, days.length]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!selectedId) return;
+    const el = scroller.current?.querySelector<HTMLElement>(`[data-event="${CSS.escape(selectedId)}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
   useEffect(() => {
     if (!drag) return;
     const cancel = () => setDrag(null);
@@ -106,13 +137,14 @@ export function WeekGrid({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex border-b border-border">
-        <div className="flex w-14 shrink-0 items-end justify-end pb-1.5 pr-1.5 text-10 text-muted-foreground" title={tz.replace(/_/g, " ")}>{zoneShort}</div>
+      {/* One day on a phone: the screen header already names the day. */}
+      <div className={cn("flex border-b border-border", days.length === 1 && "max-sm:hidden")}>
+        <div className="flex w-14 shrink-0 items-center justify-end pr-1.5 text-10 text-muted-foreground" title={zoneName(tz)}>{zoneShort}</div>
         {days.map((d, i) => {
           const key = dayEvents[i]!.key;
           const isToday = key === todayKey;
           return (
-            <div key={i} className="flex flex-1 items-center justify-center gap-1.5 border-l border-border px-2 py-2">
+            <div key={i} className={cn("flex min-w-0 flex-1 items-center gap-1.5 border-l border-border py-2", days.length === 1 ? "justify-start px-2" : "justify-center px-1")}>
               <span className={cn("text-11 font-medium", isToday ? "text-foreground" : "text-muted-foreground")}>{fmtDay(d.toISOString(), "UTC", { weekday: "short" })}</span>
               <span className={cn("tnum inline-flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-13 font-semibold", isToday ? "bg-accent text-accent-foreground" : "text-foreground")}>{fmtDay(d.toISOString(), "UTC", { day: "numeric" })}</span>
             </div>
@@ -125,15 +157,15 @@ export function WeekGrid({
             <span className="pr-1.5">All day</span>
           </div>
           {dayEvents.map((d, i) => (
-            <div key={i} className="flex-1 flex-wrap gap-0.5 border-l border-border p-1">
+            <div key={i} className="min-w-0 flex-1 flex-wrap gap-0.5 border-l border-border p-1">
               {d.allDay.map((e) => (
                 <button
                   key={e.id}
                   type="button"
                   onClick={() => onPick(e.id)}
-                  className="mb-0.5 flex h-5 w-full items-center truncate rounded-sm border-l-2 border-l-foreground/50 bg-muted/70 px-1.5 text-11 font-medium hover:bg-muted"
+                  className="relative mb-0.5 flex h-5 w-full items-center overflow-hidden rounded-sm bg-muted/70 pl-2 pr-1.5 text-left text-11 font-medium before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-foreground/50 hover:bg-muted"
                 >
-                  {e.title}
+                  <span className="truncate">{e.title}</span>
                 </button>
               ))}
             </div>
@@ -145,11 +177,11 @@ export function WeekGrid({
           <div className="relative w-14 shrink-0">
             {Array.from({ length: END_HOUR - START_HOUR }).map((_, h) => (
               <div key={h} style={{ height: HOUR_PX }} className="relative">
-                <span className={cn("absolute -top-[7px] right-1.5 text-10 text-muted-foreground", showsToday && Math.abs(h * 60 - nowMinutes) < 15 && "invisible")}>{h === 0 ? "" : hourLabel(h)}</span>
+                <span className={cn("absolute -top-2 right-1.5 text-10 text-muted-foreground", showsToday && Math.abs(h * 60 - nowMinutes) < 20 && "invisible")}>{h === 0 ? "" : hourLabel(h)}</span>
               </div>
             ))}
             {showsToday && (
-              <span className="tnum absolute right-1.5 -translate-y-1/2 text-10 font-semibold text-accent" style={{ top: (nowMinutes / 60) * HOUR_PX }}>{fmtTime(now.toISOString(), tz)}</span>
+              <span className="tnum absolute right-1.5 -translate-y-1/2 text-10 font-semibold text-foreground" style={{ top: (nowMinutes / 60) * HOUR_PX }}>{fmtTime(now.toISOString(), tz)}</span>
             )}
           </div>
           {dayEvents.map((d, i) => {
@@ -159,7 +191,7 @@ export function WeekGrid({
               <div
                 key={i}
                 ref={(el) => { columns.current[i] = el; }}
-                className={cn("relative flex-1 border-l border-border", isToday && "bg-accent/[0.04]")}
+                className={cn("relative min-w-0 flex-1 border-l border-border", isToday && days.length > 1 && "bg-foreground/[0.025]")}
                 onMouseDown={(e) => {
                   // Only empty grid space starts a create; an event block is a click target of its own.
                   if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
@@ -198,6 +230,7 @@ export function WeekGrid({
                     dense={ghostRange.endMin - ghostRange.startMin < 45}
                     tall={ghostRange.endMin - ghostRange.startMin >= 60}
                     selected
+                    wide={days.length === 1}
                     style={{ top: (ghostRange.startMin / 60) * HOUR_PX, height: Math.max(16, ((ghostRange.endMin - ghostRange.startMin) / 60) * HOUR_PX) - 2, left: 0, width: "calc(100% - 4px)", zIndex: 20, pointerEvents: "none" }}
                   />
                 )}
@@ -210,6 +243,7 @@ export function WeekGrid({
                     dense={t.endMin - t.startMin < 45}
                     tall={t.endMin - t.startMin >= 60}
                     selected={t.event.id === selectedId}
+                    wide={days.length === 1}
                     ghost={grab?.moved && grab.id === t.event.id}
                     onGrab={t.event.editable && onMove ? (mode, e) => setGrab({ id: t.event.id, mode, day: i, startMin: t.startMin, endMin: t.endMin, x0: e.clientX, y0: e.clientY, dayDelta: 0, minDelta: 0, moved: false }) : undefined}
                     style={{

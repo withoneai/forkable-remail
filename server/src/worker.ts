@@ -4,7 +4,7 @@
 // that syncs and judges. Connect uses the fetch adapter (createOneConnectRoutes),
 // since Workers has no Node request/response objects.
 import { createOneConnectRoutes } from "@withone/connect/next";
-import { createDb, schema } from "@rill/core";
+import { createDb, schema } from "@remail/core";
 import { and, eq } from "drizzle-orm";
 import { createApp } from "./app.js";
 import { createConnect, onConnected } from "./connect.js";
@@ -49,7 +49,7 @@ function buildDeps(env: WorkerEnv): Deps {
   return { db, env: serverEnv, oneConnect, hub, scheduler, connectSetup: null, version: "worker", dbInfo: { kind: "external", url: "hyperdrive", dataDir: null } };
 }
 
-const readSid = (request: Request) => request.headers.get("cookie")?.match(/(?:^|;\s*)rill_sid=([^;]+)/)?.[1] ?? null;
+const readSid = (request: Request) => request.headers.get("cookie")?.match(/(?:^|;\s*)remail_sid=([^;]+)/)?.[1] ?? null;
 
 export default {
   async fetch(request: Request, env: WorkerEnv): Promise<Response> {

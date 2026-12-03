@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Jordan Park, Head of Marketing, sends the draft launch post (v3, about 900 words) for review. He wants feedback by tomorrow midday, mainly on whether the vague pricing paragraph is too vague. The Vandelay customer quote is still pending approval from Leo.",
-    "ask": "Review launch post draft; advise if pricing paragraph is too vague, by tomorrow midday."
+    "ask": "Review launch post draft; advise if pricing paragraph is too vague, by tomorrow midday.",
+    "gist": "Jordan sent the launch post draft for your review."
   },
   "draft": "Thanks, Jordan, and good timing on getting this ready ahead of the designer.\n\nI'll take a look today and get my comments back to you before midday tomorrow, with a close read on the pricing paragraph. Since the Vandelay quote is still waiting on Leo, I'd hold off on locking that section until it clears.\n\nIf anything is time-sensitive on your end before then, just ping me.\n\nBest,\nDana",
   "jev": {

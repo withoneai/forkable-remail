@@ -145,7 +145,7 @@ export function Select({
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => { if (!open && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) { setOpen(true); e.preventDefault(); } }}
         className={cn(
-          "flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-border bg-card px-2 text-left text-xs text-foreground",
+          "flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-md border border-border bg-card px-2 text-left text-xs text-foreground max-sm:h-10 max-sm:text-13",
           "transition-[border-color,box-shadow] duration-100 hover:border-border-strong focus:border-ring focus:shadow-[0_0_0_3px_color-mix(in_oklch,var(--ring)_18%,transparent)] focus:outline-none focus-visible:outline-none",
         )}
       >
@@ -163,7 +163,7 @@ export function Select({
                 onChange={(e) => { setQuery(e.target.value); setHi(0); }}
                 onKeyDown={onKeyDown}
                 placeholder={searchPlaceholder}
-                className="h-8 w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+                className="h-8 w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
               />
             </div>
           )}
@@ -172,7 +172,7 @@ export function Select({
             role="listbox"
             tabIndex={withSearch ? -1 : 0}
             onKeyDown={withSearch ? undefined : onKeyDown}
-            className="max-h-64 overflow-y-auto p-1 outline-none"
+            className="max-h-[min(22.5rem,70dvh)] overflow-y-auto p-1 outline-none"
           >
             {filtered.length === 0 && <p className="px-2 py-3 text-center text-11 text-muted-foreground">No matches.</p>}
             {filtered.map((o) => {
@@ -189,7 +189,7 @@ export function Select({
                   onMouseEnter={() => idx >= 0 && setHi(idx)}
                   onClick={() => pick(o.value)}
                   className={cn(
-                    "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-foreground",
+                    "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-foreground max-sm:h-10 max-sm:text-13",
                     idx === hi && !o.disabled ? "bg-muted" : "",
                     "disabled:opacity-40",
                   )}

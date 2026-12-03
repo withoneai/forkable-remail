@@ -17,15 +17,20 @@ function isTyping(e: KeyboardEvent): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable;
 }
 
-function chord(e: KeyboardEvent): string {
+/**
+ * The binding name for a key event: "j", "shift+u", "mod+shift+a", "?", "escape".
+ * Shift is named for letters and for named keys (Enter, ArrowDown). For symbols
+ * it is not, because the symbol already says it: Shift+/ arrives as "?".
+ */
+export function chord(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): string {
   const parts: string[] = [];
   if (e.metaKey || e.ctrlKey) parts.push("mod");
   if (e.altKey) parts.push("alt");
   let k = e.key;
   if (k === " ") k = "space";
-  if (k.length === 1) k = k.toLowerCase();
-  else k = k.toLowerCase();
-  if (e.shiftKey && k.length > 1 && k !== "shift") parts.push("shift");
+  k = k.toLowerCase();
+  const letter = k.length === 1 && k >= "a" && k <= "z";
+  if (e.shiftKey && (letter || k.length > 1) && k !== "shift") parts.push("shift");
   parts.push(k);
   return parts.join("+");
 }

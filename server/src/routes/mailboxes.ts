@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { and, eq } from "drizzle-orm";
-import { calendar, fixtures, newId, schema, sync, type MailboxRow } from "@rill/core";
+import { calendar, fixtures, handoff, newId, schema, sync, type MailboxRow } from "@remail/core";
 import { buildCtx } from "../ctx.js";
 import type { AppEnv, Deps } from "../deps.js";
 import { HttpError } from "../errors.js";
@@ -28,7 +28,8 @@ export async function ensureSampleMailbox(deps: Deps, user: { id: string }): Pro
   // The fixture calendar's events are all authored in America/Los_Angeles; pin the
   // sample's own timezone there so the demo reads correctly on any machine.
   // The sample reads every Gmail tab so the demo shows its newsletters and receipts; turn tabs off in Settings to watch them go.
-  await db.insert(schema.settings).values({ mailboxId, me: inbox.me, onboarded: true, timezone: "America/Los_Angeles", mailCategories: ["primary", "promotions", "updates", "social", "forums"] }).onConflictDoNothing();
+  // Auto-filing is on for the sample, so the demo shows what Remail files and why; a live mailbox starts on "suggest".
+  await db.insert(schema.settings).values({ mailboxId, me: inbox.me, onboarded: true, timezone: "America/Los_Angeles", mailCategories: ["primary", "promotions", "updates", "social", "forums"], autoFile: "on" }).onConflictDoNothing();
 
   // Fixture ids are kept when free so recordings line up; a second sample mailbox gets prefixed ids.
   const taken = new Set((await db.select({ id: schema.goals.id }).from(schema.goals)).map((r) => r.id));
@@ -47,8 +48,11 @@ export async function ensureSampleMailbox(deps: Deps, user: { id: string }): Pro
   const [fullUser] = await db.select().from(schema.users).where(eq(schema.users.id, user.id)).limit(1);
   const ctx = await buildCtx(deps, mailbox, fullUser!);
   await sync.syncMailbox(ctx, { full: true });
-  await sync.judgePending(ctx);
+  // The calendar first: "a meeting with them in the next 48 hours" is a fact the judging reads.
   await calendar.syncCalendar(ctx);
+  await sync.judgePending(ctx);
+  // Three hand-offs (one working, one ready to send, one stuck) so the feature shows with no keys.
+  await handoff.seedSample(ctx).catch((e) => console.log(`[remail] sample hand-offs not seeded: ${String((e as Error).message ?? e)}`));
   const [fresh] = await db.select().from(schema.mailboxes).where(eq(schema.mailboxes.id, mailboxId)).limit(1);
   return fresh ?? mailbox;
 }

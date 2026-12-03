@@ -1,10 +1,11 @@
 {
   "writerModel": "claude-sonnet-5-5",
   "summary": {
-    "summary": "Leo Martins of Vandelay Industries says the pilot is going well and he wants budget to roll Acme out to about 60 operations staff in Q1. SSO (SAML) is the blocker, and he needs a rough date for it. He also says he is fine in principle with Jordan's launch-post quote pending his comms team's review.",
-    "ask": "Give a rough SSO delivery date, like end of January, for the budget request."
+    "summary": "Leo Martins of Vandelay Industries says the pilot is going well and he wants budget to roll Acme out to about 60 operations staff next quarter. SSO (SAML) is the blocker, and he needs a rough date for it. He also says he is fine in principle with Jordan's launch-post quote pending his comms team's review.",
+    "ask": "Give a rough SSO delivery date, like end of {{date:monthStart+2:M}}, for the budget request.",
+    "gist": "Leo wants to roll out to 60 people, and SSO is the blocker."
   },
-  "draft": "Leo, great to hear the pilot team is getting real value, and rolling out to the whole operations group in Q1 is exactly what we hoped for.\n\nOn SAML SSO, I want to give you a date you can safely put in a budget request rather than a guess, so let me confirm it with our engineering team and come back to you shortly. Could you tell me which identity provider your IT team uses (Okta, Azure AD, or something else)? That will help us scope it accurately and make sure it fits your policy.\n\nNo rush on the quote. Take the time you need with your comms team.\n\nTalk soon,\nDana",
+  "draft": "Leo, great to hear the pilot team is getting real value, and rolling out to the whole operations group next quarter is exactly what we hoped for.\n\nOn SAML SSO, I want to give you a date you can safely put in a budget request rather than a guess, so let me confirm it with our engineering team and come back to you shortly. Could you tell me which identity provider your IT team uses (Okta, Azure AD, or something else)? That will help us scope it accurately and make sure it fits your policy.\n\nNo rush on the quote. Take the time you need with your comms team.\n\nTalk soon,\nDana",
   "jev": {
     "answers": {
       "ball": {

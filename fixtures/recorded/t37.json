@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Yusuf Demir, Head of Partnerships at Wonka Labs, proposes a partnership where Acme serves as the front end and Wonka's workflow engine runs the automations. He cites about 300 mid-market customers asking for an integration and two past partner integrations that drove signups.",
-    "ask": "A 30-minute call to explore the integration partnership."
+    "ask": "A 30-minute call to explore the integration partnership.",
+    "gist": "Yusuf proposes a partnership with Wonka Labs."
   },
   "jev": {
     "answers": {

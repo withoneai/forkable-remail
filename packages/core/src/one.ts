@@ -118,7 +118,7 @@ async function send<Out, T>(ctx: Ctx, input: CallInput<Out, T>, resolved: Resolv
     // fixture replays One's refusal for any of them, named "delete-message" (Gmail) or
     // "<thing>-delete" (the convention every other provider's attemptDelete uses).
     if (input.actionId === DELETE_ACTION_ID || input.action === "delete-message" || input.action.endsWith("-delete")) {
-      return { ...base, status: 403, blockedByGrant: true, refusal: "grant", note: "outside the grant" };
+      return { ...base, status: 403, blockedByGrant: true, refusal: "grant", note: "You did not allow this, so the service was never called" };
     }
     try {
       const data = (await input.fixture()) as unknown as Out;
@@ -130,7 +130,7 @@ async function send<Out, T>(ctx: Ctx, input: CallInput<Out, T>, resolved: Resolv
   // connect
   if (!ctx.oneConnect) return { ...base, note: "Connect is not configured", error: new NotConnected(input.platform) };
   const connectionKey = resolved.key;
-  if (!connectionKey) return { ...base, note: "not in the grant", error: new NotConnected(input.platform) };
+  if (!connectionKey) return { ...base, note: "not connected in One", error: new NotConnected(input.platform) };
   // The package adds the connection key to the body of a One-served (custom) action
   // only when it looks the action up itself. We pass method and path explicitly, so
   // we add it here; without it One answers 400 "A connection key is required".
@@ -154,7 +154,7 @@ async function send<Out, T>(ctx: Ctx, input: CallInput<Out, T>, resolved: Resolv
       blockedByGrant: res.blockedByGrant,
       refusal: res.refusal,
       data: res.ok ? (res.data as Out) : null,
-      note: res.blockedByGrant ? "outside the grant" : res.ok ? null : `One answered ${res.status}`,
+      note: res.blockedByGrant ? "You did not allow this, so the service was never called" : res.ok ? null : `One answered ${res.status}`,
     };
   } catch (e) {
     if (e instanceof OneConnectError) {
@@ -188,6 +188,7 @@ async function run<Out, T>(ctx: Ctx, input: CallInput<Out, T>): Promise<{ row: L
     ms,
     summary: input.summary,
     note: out.note,
+    refs: input.refs ?? null,
   });
   try {
     ctx.emit({ type: "ledger", row });
@@ -210,7 +211,8 @@ export const one: OneLayer = {
     const { row, out } = await run(ctx, input);
     if (out.blockedByGrant) throw new BlockedByGrant(input.action, row);
     if (out.error) throw out.error;
-    if (!out.ok) throw new Error(`${input.platform} ${input.action} failed with ${out.status}${out.note ? `: ${out.note}` : ""}`);
+    // The status rides on the error, so a caller can tell "not found" (a thread deleted for good) from a failure worth retrying.
+    if (!out.ok) throw Object.assign(new Error(`${input.platform} ${input.action} failed with ${out.status}${out.note ? `: ${out.note}` : ""}`), { status: out.status });
     const data = out.data as unknown;
     // A fixture already answers in the final shape (CallInput.fixture returns T), so
     // pick only maps a real platform response. Running pick over a fixture turned every

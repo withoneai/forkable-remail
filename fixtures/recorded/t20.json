@@ -2,7 +2,8 @@
   "writerModel": "claude-sonnet-5-5",
   "summary": {
     "summary": "Wes Carter, Head of Operations at customer Oceanic Supply Co, escalates that CSV exports over about 2,000 rows have timed out since Monday on ticket 2291, with no reply since Tuesday. Friday payroll depends on it.",
-    "ask": "Confirm whether the export will work by Friday, or run it for them."
+    "ask": "Confirm whether the export will work by Friday, or run it for them.",
+    "gist": "Wes says large exports have failed since Monday."
   },
   "draft": "Thanks for writing to me directly, and I'm sorry you've had to chase this.\n\nI don't want to promise tomorrow before I've confirmed it with our engineers, so I'm getting a straight answer from them today. Having someone on our side run the Friday export is a reasonable fallback, and I'll push for it if the fix isn't certain.\n\nTo make that quick, could you reply with the name of the report and the date range or filters you use for payroll? Then nobody has to guess when they run it. You'll hear from me again today with a clear yes or no.\n\nBest,\nDana",
   "jev": {

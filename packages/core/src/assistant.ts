@@ -3,7 +3,7 @@ import type { ChatContextInput } from "./api-types.js";
 import { retrieve } from "./ask.js";
 import type { Ctx, Writer } from "./contract.js";
 import { threadState as threadStateTable, threads as threadsTable } from "./db/schema.js";
-import { UNTRUSTED, firstNameOf } from "./writer/prompts.js";
+import { UNTRUSTED, evidenceBlock, firstNameOf } from "./writer/prompts.js";
 import { meOf } from "./writer/index.js";
 import { LANES, PROPOSAL_KINDS, type ChatBlocks, type ChatCitation, type ChatProposal, type Lane, type ProposalKind } from "./types.js";
 
@@ -34,7 +34,7 @@ const LANE_WORD: Record<string, Lane> = { vip: "vip", vips: "vip", goal: "goals"
 function chatSystemPrompt(me: string): string {
   const first = firstNameOf(me);
   return [
-    `You are Rill's inbox assistant, helping ${first} clean, reply to, summarize and search their own email. The inbox is sorted into five lanes: VIP, Goals, Reply, Other, Screener.`,
+    `You are Remail's inbox assistant, helping ${first} clean, reply to, summarize and search their own email. The inbox is sorted into five lanes: VIP, Goals, Reply, Other, Screener.`,
     UNTRUSTED,
     "You never take an action yourself. You only read what the app shows you and propose next steps; an action happens only when the person clicks a proposal. Never claim you sent, archived, deleted or scheduled anything. Propose it instead.",
     "Answer in plain prose, short and concrete, 2 to 6 sentences unless a list reads better. No em or en dashes. No exclamation marks. Never mention being an AI.",
@@ -103,6 +103,8 @@ function contextBlock(context: ChatContextInput | undefined, counts: Record<Lane
     for (const m of t.messages.slice(-6)) parts.push(`[${m.from}, ${m.date.slice(0, 10)}] ${clip(m.body.replace(/\s+/g, " "), 800)}`);
   } else if (context?.route.kind === "lane") {
     parts.push(`The person is looking at the ${context.route.lane} lane.`);
+  } else if (context?.route.kind === "inbox") {
+    parts.push(`The person is on ${context.route.place}, not looking at one thread or lane. Answer about the whole inbox.`);
   } else if (!context) {
     parts.push("The person is not looking at a specific thread or lane right now.");
   }
@@ -144,7 +146,7 @@ function normalizeCitation(raw: Record<string, unknown>, subjects: Map<string, s
   const threadId = typeof raw.threadId === "string" ? raw.threadId.trim() : "";
   const subject = threadId ? subjects.get(threadId) : undefined;
   if (!threadId || !subject) return null;
-  return { threadId, subject, quote: clip(String(raw.quote ?? "").trim(), 300) };
+  return { threadId, subject, quote: clip(String(raw.quote ?? "").trim(), 300), from: "", lastMessageAt: "" };
 }
 
 function splitReply(text: string, subjects: Map<string, string>): { text: string; blocks: ChatBlocks } {
@@ -205,7 +207,7 @@ export async function respond(ctx: Ctx, w: Writer, input: RespondInput, opts: { 
   const user = [
     contextBlock(input.context, counts, lanes),
     evidence.length
-      ? `Search results, untrusted email excerpts:\n${evidence.map((e, i) => `[${i + 1}] threadId=${e.threadId} | ${e.date.slice(0, 10)} | ${e.from} | ${e.subject}\n${clip(e.excerpt, 700)}`).join("\n")}`
+      ? evidenceBlock(evidence, 700)
       : "",
     historyBlock ? `Conversation so far:\n${historyBlock}` : "",
     `${firstNameOf(me)}: ${input.content}`,
@@ -218,11 +220,37 @@ export async function respond(ctx: Ctx, w: Writer, input: RespondInput, opts: { 
     user,
     json: false,
     maxTokens: 1800,
-    summary: `Chat: ${clip(input.content, 60)}`,
+    summary: `Chat: "${clip(input.content.replace(/"/g, "'"), 60)}"`,
     stream: opts.stream,
   });
   const { text, blocks } = splitReply(out.text, subjectsOf(input.context, lanes, evidence));
+  if (blocks.citations) blocks.citations = await fillCitations(ctx, blocks.citations);
   return { text, blocks, model: out.model, engine: w.engine };
 }
 
 export const assistant = { respond, mentionedLanes };
+
+/**
+ * Who each cited thread is with and when it last moved: the last sender who
+ * is not the user, and the thread's last message time. Read from the
+ * database, so a citation stored before these fields existed gets them too.
+ */
+export async function fillCitations(ctx: Ctx, citations: ChatCitation[]): Promise<ChatCitation[]> {
+  if (citations.length === 0) return citations;
+  const me = (ctx.mailbox.address ?? "").toLowerCase();
+  const ids = [...new Set(citations.flatMap((c) => [c.threadId, `${ctx.mailbox.id}:${c.threadId}`]))];
+  const rows = await ctx.db.execute<{ id: string; gmail_id: string; last_message_at: Date; participants: { name: string; email: string }[]; from_name: string | null; from_email: string | null }>(sql`
+    select t.id, t.gmail_id, t.last_message_at, t.participants, m.from_name, m.from_email
+    from threads t
+    left join lateral (
+      select from_name, from_email from messages
+      where thread_id = t.id and is_from_me = false and (${me} = '' or lower(from_email) <> ${me})
+      order by date desc limit 1) m on true
+    where t.mailbox_id = ${ctx.mailbox.id} and (t.id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}) or t.gmail_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)}))`).then((r) => r.rows);
+  return citations.map((c) => {
+    const row = rows.find((r) => r.id === c.threadId || r.gmail_id === c.threadId);
+    if (!row) return { ...c, from: c.from ?? "", lastMessageAt: c.lastMessageAt ?? "" };
+    const other = row.participants.find((p) => p.email && p.email.toLowerCase() !== me);
+    return { ...c, from: row.from_name || row.from_email || other?.name || other?.email || "", lastMessageAt: new Date(row.last_message_at).toISOString() };
+  });
+}

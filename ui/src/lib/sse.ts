@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { MailboxEvent } from "@rill/core/api-types";
+import type { MailboxEvent } from "@remail/core/api-types";
 import { API_BASE } from "./api";
 import { keys } from "./queries";
 
@@ -38,6 +38,9 @@ export function useMailboxEvents(mailboxId: string | null, onEvent?: (e: Mailbox
         qc.invalidateQueries({ queryKey: keys.ledger(mailboxId) });
       }
       if (dirty.has("me")) qc.invalidateQueries({ queryKey: keys.me });
+      if (dirty.has("closing")) qc.invalidateQueries({ queryKey: keys.closing(mailboxId) });
+      if (dirty.has("brief")) qc.invalidateQueries({ queryKey: ["mailbox", mailboxId, "brief"] });
+      if (dirty.has("handoffs")) qc.invalidateQueries({ queryKey: ["mailbox", mailboxId, "handoffs"] });
       dirty.clear();
     };
     const mark = (...what: string[]) => {
@@ -63,12 +66,16 @@ export function useMailboxEvents(mailboxId: string | null, onEvent?: (e: Mailbox
       });
       switch (ev.type) {
         case "sync": if (ev.phase !== "start") mark("inbox", "me"); break;
-        case "judged": mark("inbox", "thread", "me"); break;
+        case "judged": mark("inbox", "thread", "me", "closing"); break;
         case "draft": mark("thread", "inbox"); break;
         case "ledger": mark("ledger"); break;
         case "reconnect_required": mark("me", "inbox"); break;
         case "progress": if (ev.judged >= ev.total) mark("inbox", "me"); break;
-        case "health": mark("inbox", "me"); break;
+        case "health": mark("inbox", "me", "closing"); break;
+        case "filed": mark("inbox", "thread", "me", "closing", "brief"); break;
+        case "brief_ready": mark("brief"); break;
+        case "urgent": mark("inbox", "me"); break;
+        case "handoff": mark("handoffs", "inbox", "thread", "me"); break;
         default: break;
       }
     };
